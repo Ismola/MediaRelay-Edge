@@ -9,9 +9,9 @@ Importa fotos y vídeos desde cámaras USB y carpetas Linux. Consulta tus archiv
 Necesitas Raspberry Pi OS Lite de **64 bits**, conexión a Internet durante la instalación y acceso a una terminal con `sudo`. En Raspberry Pi OS actual se pueden instalar Docker y Compose desde los paquetes del sistema. Conecta la Pi a tu red antes de empezar.
 
 ```sh
-curl -fL https://github.com/Ismola/MediaRelay-Edge/archive/refs/tags/v0.2.1.tar.gz -o mediarelay-edge.tar.gz
+curl -fL https://github.com/Ismola/MediaRelay-Edge/archive/refs/tags/v0.2.2.tar.gz -o mediarelay-edge.tar.gz
 tar -xzf mediarelay-edge.tar.gz
-cd MediaRelay-Edge-0.2.1
+cd MediaRelay-Edge-0.2.2
 sudo ./deploy/install-edge.sh
 ```
 
@@ -30,6 +30,6 @@ Si hay varias radios, elige una con `--wifi INTERFACE`. Puedes instalar solo con
 
 ### Vincular varias Raspberry Pi
 
-Edge funciona por sí solo. Para ver y configurar tus dispositivos desde Internet, usa [MediaRelay Server](https://github.com/Ismola/MediaRelay-Server). Genera un código temporal en **Vinculación** y autorízalo una vez con tu cuenta de Server. Repite el paso para cada Pi. Podrás volver a iniciar sesión y gestionar todas, incluso cuando haya configuraciones pendientes de aplicar.
+Edge funciona por sí solo. Para ver y configurar tus dispositivos desde Internet, usa [MediaRelay Server](https://github.com/Ismola/MediaRelay-Server). En **Vinculación** aparece `https://mediarelay.ismola.dev` como URL predeterminada. Puedes sustituirla por la URL HTTPS de tu propio Server. Genera un código temporal y autorízalo una vez con tu cuenta del servidor elegido. Repite el paso para cada Pi. Podrás volver a iniciar sesión y gestionar todas, incluso cuando haya configuraciones pendientes de aplicar.
 
 Consulta [Actualizaciones manuales e instalación nativa](DEPLOYMENT.md), [hardware](HARDWARE.md), [red y hotspot](NETWORKING.md), [destinos](CONNECTORS.md) y [reglas](CONFIGURATION.md) y [pruebas](TESTING.md).

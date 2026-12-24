@@ -42,6 +42,7 @@ from .sources import discover_ptp, mounted_usb, scan_camera, scan_folders
 from .web import application, bearer, private_write, token
 
 LOG = logging.getLogger(__name__)
+DEFAULT_SERVER_URL = "https://mediarelay.ismola.dev"
 TRANSFERS = Counter("mediarelay_transfers", "Transfer attempts", ["result"])
 DUMMY = {
     "imported_at": "2026-01-01T00:00:00+00:00",
@@ -75,6 +76,9 @@ def destination_identity(destination):
 class Relay:
     def __init__(self, path):
         self.path = path
+        self.default_server_url = endpoint(
+            os.environ.get("MEDIARELAY_DEFAULT_SERVER_URL") or DEFAULT_SERVER_URL
+        )
         self.stop = threading.Event()
         self.scan = threading.Event()
         self.lock = threading.RLock()
@@ -405,8 +409,9 @@ class Relay:
                             state.raise_for_status()
                             payload = state.json()
                             settings.update(payload)
-                            if self.catalog.get("connection") == connection:
-                                self.catalog.set("connection", json.dumps(settings))
+                            with self.lock:
+                                if self.catalog.get("connection") == connection:
+                                    self.catalog.set("connection", json.dumps(settings))
                         else:
                             info = await client.get(url + "/api/v1/info")
                             info.raise_for_status()
@@ -545,6 +550,7 @@ def status(relay=Depends(authenticated)):
             key: connection.get(key)
             for key in ("url", "name", "code", "paired", "expires_at")
         },
+        "default_server_url": relay.default_server_url,
         "config_conflict": relay.catalog.get("config_conflict") == "1",
         "server_connected": relay.server_connected,
     }
@@ -816,21 +822,35 @@ def update_settings(
 
 
 class Link(Contract):
-    url: str = Field(max_length=1024)
+    url: str | None = Field(default=None, max_length=1024)
     name: str = Field(min_length=1, max_length=64)
 
 
 @app.post("/api/v1/link")
 def link(body: Link, relay=Depends(authenticated)):
     try:
-        url = endpoint(body.url)
+        url = endpoint(body.url or relay.default_server_url)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    relay.catalog.set(
-        "connection", json.dumps({"url": url, "name": body.name, "proof": token()})
-    )
-    relay.catalog.set("policy_revision", "0")
-    relay.catalog.set("local_changes", "1")
+    with relay.lock:
+        current = json.loads(relay.catalog.get("connection", "{}"))
+        if current.get("url") == url:
+            if current.get("paired"):
+                return {"status": "paired"}
+            if current.get("name") == body.name:
+                return {"status": "starting"}
+        connection = json.dumps({"url": url, "name": body.name, "proof": token()})
+        with relay.catalog.connect() as db:
+            db.executemany(
+                "INSERT OR REPLACE INTO settings VALUES (?,?)",
+                [
+                    ("connection", connection),
+                    ("policy_revision", "0"),
+                    ("local_changes", "1"),
+                    ("config_conflict", "0"),
+                ],
+            )
+        relay.server_connected = False
     return {"status": "starting"}
 
 

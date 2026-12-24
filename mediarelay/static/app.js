@@ -372,11 +372,16 @@ async function edgeView() {
     const link = status.pairing;
     const message = link.paired ? (status.server_connected ? "Conectado a " : "Vinculado, sin conexión con ") + link.url : link.code ? "Código temporal " + link.code : "Sin vincular";
     view.replaceChildren(panel("Vinculación", node("p", message), form([
-      field("url", "URL de MediaRelay Server", "url", link.url || ""), field("name", "Nombre del dispositivo", "text", link.name || "")
-    ], "Solicitar código", async values => {
-      await data("link", "POST", values);
-      feedback.textContent = "Solicitud pendiente. Actualiza para ver el código.";
+      field("url", "URL de MediaRelay Server", "url", link.url || status.default_server_url),
+      field("name", "Nombre del dispositivo", "text", link.name || "")
+    ], link.paired ? "Cambiar servidor" : "Solicitar código", async values => {
+      values.url = values.url.trim().replace(/\/+$/, "") || status.default_server_url;
+      if (link.paired && values.url !== link.url &&
+          !confirm("Al cambiar de servidor, tendrás que vincular la Raspberry Pi en la nueva instancia. ¿Continuar?")) return;
+      const result = await data("link", "POST", values);
       await render();
+      feedback.textContent = result.status === "paired" ? "La Raspberry Pi ya está vinculada a este servidor." :
+        "Solicitud pendiente. Actualiza para ver el código.";
     }), action("Desvincular localmente", async () => { await data("link", "DELETE"); await render(); })));
     if (status.config_conflict) view.append(panel("Conflicto de configuración", action("Aplicar configuración de Server", async () => {
       await data("settings/accept-remote", "POST", {});

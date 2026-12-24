@@ -66,3 +66,7 @@ de 0.2.0 si necesitas recuperar un binario anterior con el esquema 0.1.x.
 | `MEDIARELAY_REGISTRATION` | `closed`, `invite` u `open` |
 | `MEDIARELAY_INVITE` | Invitación para registro protegido |
 | `MEDIARELAY_METRICS_TOKEN` | Credencial exclusiva del recolector de métricas |
+
+## Servidor de vinculación
+
+En **Vinculación** puedes elegir la URL HTTPS de Server. La dirección predeterminada es `https://mediarelay.ismola.dev`. Los administradores pueden cambiar el valor inicial con `MEDIARELAY_DEFAULT_SERVER_URL` en el archivo de entorno de Docker Compose o del servicio nativo. Una vinculación activa conserva su URL. Al elegir otra, autoriza el nuevo código en la cuenta del servidor elegido.

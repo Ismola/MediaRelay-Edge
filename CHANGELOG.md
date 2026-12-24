@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Vinculación propone el servidor público y permite elegir otra instancia HTTPS.
+- Volver a guardar la URL de una vinculación activa conserva la credencial del dispositivo.
+
 ## 0.2.1
 
 - La pantalla de acceso local enlaza al repositorio de Edge en GitHub.

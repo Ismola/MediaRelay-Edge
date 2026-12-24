@@ -19,8 +19,9 @@ local y registra el modo efectivo en el siguiente estado.
 El hotspot predeterminado usa `192.168.50.1` y una clave aleatoria de
 instalación disponible al administrador en
 `/var/lib/mediarelay-network/hotspot-password`. La conexión local a Edge
-usa su clave de acceso propia. El código temporal de vinculación se usa
-una vez por dispositivo y no vuelve a pedirse al iniciar sesión en Server.
+usa su clave de acceso propia. Tras conectar el móvil al hotspot, abre
+`http://192.168.50.1:8080` manualmente en el navegador. El código temporal
+de vinculación se usa una vez por dispositivo y servidor.
 
 Configura el valor inicial con `MEDIARELAY_HOTSPOT_MODE`, cuyo valor
 predeterminado es `no_internet`. Los ajustes posteriores tienen prioridad.

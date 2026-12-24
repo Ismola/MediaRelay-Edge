@@ -1,3 +1,5 @@
+import {hardwareView} from "./hardware.js";
+
 const auth = document.querySelector("#auth");
 const authContent = document.querySelector("#auth-content");
 const workspace = document.querySelector("#workspace");
@@ -8,6 +10,7 @@ const nav = document.querySelector("#nav");
 const logout = document.querySelector("#logout");
 let access = sessionStorage.getItem("mediarelayAccess") || "";
 let active = "Resumen";
+let hardwareTimer = null;
 
 function node(tag, value, className) {
   const item = document.createElement(tag);
@@ -252,13 +255,32 @@ async function gallery() {
   }), rows, navigation, actions), detail);
 }
 
+function edgeHardware(status) {
+  const hardware = node("div");
+  let previous = JSON.stringify(status.hardware);
+  hardware.append(hardwareView(status.hardware));
+  hardwareTimer = setInterval(async () => {
+    try {
+      const current = (await data("status")).hardware;
+      const snapshot = JSON.stringify(current);
+      if (hardware.isConnected && previous !== snapshot) {
+        hardware.replaceChildren(hardwareView(current));
+        previous = snapshot;
+      }
+    } catch {
+      // Preserve the last successful inventory during a temporary connection loss.
+    }
+  }, 5_000);
+  return panel("Hardware", hardware);
+}
+
 async function edgeView() {
   if (active === "Resumen") {
     const status = await data("status");
     view.replaceChildren(metrics([
       ["Cámaras", status.cameras], ["Espacio disponible", formatBytes(status.storage_free)],
       ["Completadas", status.queue.COMPLETED || 0], ["En cola", status.queue.QUEUED || 0]
-    ]), panel("Importación", node("p", status.import_error || status.sources.join(", ")),
+    ]), edgeHardware(status), panel("Importación", node("p", status.import_error || status.sources.join(", ")),
       action("Buscar archivos", async () => {
         await data("import", "POST", {});
         feedback.textContent = "Importación programada.";
@@ -382,7 +404,7 @@ async function edgeView() {
       await render();
       feedback.textContent = result.status === "paired" ? "La Raspberry Pi ya está vinculada a este servidor." :
         "Solicitud pendiente. Actualiza para ver el código.";
-    }), action("Desvincular localmente", async () => { await data("link", "DELETE"); await render(); })));
+    }), action("Desvincular localmente", async () => { await data("link", "DELETE"); await render(); })), edgeHardware(status));
     if (status.config_conflict) view.append(panel("Conflicto de configuración", action("Aplicar configuración de Server", async () => {
       await data("settings/accept-remote", "POST", {});
       feedback.textContent = "Actualización pendiente.";
@@ -390,6 +412,7 @@ async function edgeView() {
   }
 }
 async function render() {
+  clearInterval(hardwareTimer);
   feedback.textContent = "";
   nav.replaceChildren();
   const tabs = ["Resumen", "Galería", "Transferencias", "Destinos y reglas", "Almacenamiento", "Red", "Vinculación"];
@@ -405,6 +428,7 @@ async function render() {
   }
 }
 logout.addEventListener("click", () => {
+  clearInterval(hardwareTimer);
   showSession("");
   loginView();
 });

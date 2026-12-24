@@ -9,9 +9,9 @@ Importa fotos y vídeos desde cámaras USB y carpetas Linux. Consulta tus archiv
 Necesitas Raspberry Pi OS Lite de **64 bits**, conexión a Internet durante la instalación y acceso a una terminal con `sudo`. En Raspberry Pi OS actual se pueden instalar Docker y Compose desde los paquetes del sistema. Conecta la Pi a tu red antes de empezar.
 
 ```sh
-curl -fL https://github.com/Ismola/MediaRelay-Edge/archive/refs/tags/v0.2.2.tar.gz -o mediarelay-edge.tar.gz
+curl -fL https://github.com/Ismola/MediaRelay-Edge/archive/refs/tags/v0.2.3.tar.gz -o mediarelay-edge.tar.gz
 tar -xzf mediarelay-edge.tar.gz
-cd MediaRelay-Edge-0.2.2
+cd MediaRelay-Edge-0.2.3
 sudo ./deploy/install-edge.sh
 ```
 

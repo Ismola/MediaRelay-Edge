@@ -36,6 +36,7 @@ from .contracts import (
     Rule,
     Telemetry,
 )
+from .hardware import inventory
 from .media import IMAGE_EXTENSIONS, PREVIEW_LOCK, thumbnail
 from .rules import Decision, decisions
 from .sources import discover_ptp, mounted_usb, scan_camera, scan_folders
@@ -278,7 +279,7 @@ class Relay:
                 self.catalog.finish(job, reference=reference)
                 TRANSFERS.labels("completed").inc()
 
-    def report(self, extended=False):
+    def report(self, extended=False, include_hardware=False):
         config = self.config()
         queue = self.queue()
         storage = shutil.disk_usage(self.path)
@@ -315,6 +316,7 @@ class Relay:
             )
             if extended
             else None,
+            hardware=inventory() if include_hardware else None,
         )
 
     def apply_report(self, response, report, connection):
@@ -415,7 +417,11 @@ class Relay:
                         else:
                             info = await client.get(url + "/api/v1/info")
                             info.raise_for_status()
-                            extended = info.json().get("device_settings") == 1
+                            capabilities = info.json()
+                            extended = capabilities.get("device_settings") == 1
+                            include_hardware = (
+                                capabilities.get("hardware_inventory") == 1
+                            )
                             websocket = (
                                 url.replace("https://", "wss://", 1)
                                 + "/api/v1/device/events"
@@ -430,7 +436,7 @@ class Relay:
                                 proxy=None,
                             ) as stream:
                                 while self.catalog.get("connection") == connection:
-                                    report = self.report(extended=extended)
+                                    report = self.report(extended, include_hardware)
                                     await stream.send(
                                         report.model_dump_json(exclude_none=True)
                                     )
@@ -541,6 +547,7 @@ def status(relay=Depends(authenticated)):
         "device": relay.id,
         "version": __version__,
         "cameras": relay.cameras,
+        "hardware": inventory(),
         "queue": relay.queue(),
         "storage_free": shutil.disk_usage(relay.path).free,
         "sources": list(relay.folders)

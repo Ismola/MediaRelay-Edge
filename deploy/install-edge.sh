@@ -90,6 +90,12 @@ MEDIARELAY_SOURCE_DIR=/srv/mediarelay/sources
 ENV
   chmod 0600 "$deployment/.env"
 fi
+if [ -r /proc/device-tree/model ] && ! grep -q '^MEDIARELAY_HARDWARE_MODEL=' "$deployment/.env"; then
+  model=$(LC_ALL=C tr -cd 'A-Za-z0-9 .()+/_-' < /proc/device-tree/model)
+  if [ -n "$model" ]; then
+    printf 'MEDIARELAY_HARDWARE_MODEL=%s\n' "$model" >> "$deployment/.env"
+  fi
+fi
 docker compose --project-name mediarelay-edge --project-directory "$deployment" --env-file "$deployment/.env" -f "$deployment/compose.yml" config --quiet
 MEDIARELAY_EDGE_IMAGE="$image" docker compose --project-name mediarelay-edge --project-directory "$deployment" --env-file "$deployment/.env" -f "$deployment/compose.yml" up -d --pull always --wait --wait-timeout 90
 sed -i '/^MEDIARELAY_EDGE_IMAGE=/d' "$deployment/.env"

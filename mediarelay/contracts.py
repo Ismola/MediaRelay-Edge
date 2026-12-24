@@ -149,6 +149,16 @@ class DeviceActivity(Contract):
     internet: bool | None = None
 
 
+class Peripheral(Contract):
+    kind: Literal["camera", "storage", "usb"]
+    name: str = Field(min_length=1, max_length=128)
+
+
+class DeviceHardware(Contract):
+    model: str = Field(min_length=1, max_length=128)
+    peripherals: list[Peripheral] = Field(default_factory=list, max_length=24)
+
+
 class PairRequest(Contract):
     device_id: Identifier
     name: str = Field(min_length=1, max_length=64)
@@ -166,3 +176,4 @@ class Telemetry(Contract):
     free_bytes: int = Field(ge=0)
     settings: DeviceSettings | None = None
     activity: DeviceActivity | None = None
+    hardware: DeviceHardware | None = None

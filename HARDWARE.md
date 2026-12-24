@@ -17,3 +17,7 @@ y `MEDIARELAY_SOURCE_PROPAGATION=rslave` en el stack. El servicio
 
 Para retirar el registro, detén la unidad de montaje del origen,
 retira su unidad y regla de udev y vuelve a cargar ambos servicios.
+
+## Inventario visual
+
+El resumen y la pantalla de vinculación muestran el modelo y los periféricos USB que detecta Linux. El instalador captura el modelo de la placa en Raspberry Pi OS. Para un Compose personalizado, configura `MEDIARELAY_HARDWARE_MODEL` si el árbol de dispositivos no está visible desde el contenedor. El inventario enviado a Server incluye modelos y tipos de periférico. Los números de serie permanecen fuera del inventario.

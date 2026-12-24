@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Inventario visual de la placa y de cámaras, lectores y otros periféricos USB detectados.
+- Actualización del inventario local y transmisión al servidor cuando admite esta función.
+
 ## 0.2.2
 
 - Vinculación propone el servidor público y permite elegir otra instancia HTTPS.

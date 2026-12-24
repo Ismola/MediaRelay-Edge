@@ -1,0 +1,26 @@
+[Unit]
+Description=MediaRelay NetworkManager agent
+Requires=NetworkManager.service
+After=NetworkManager.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/mediarelay/network.env
+ExecStart=/opt/mediarelay/venv/bin/mediarelay network
+RuntimeDirectory=mediarelay-network
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=restart
+StateDirectory=mediarelay-network
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/etc/NetworkManager/system-connections
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_CHOWN
+
+[Install]
+WantedBy=multi-user.target

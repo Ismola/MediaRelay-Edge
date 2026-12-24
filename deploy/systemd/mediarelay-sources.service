@@ -1,0 +1,13 @@
+[Unit]
+Description=Shared mount for authorized MediaRelay USB sources
+Before=docker.service mediarelay-edge.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mount --bind /srv/mediarelay/sources /srv/mediarelay/sources
+ExecStart=/bin/mount --make-rshared /srv/mediarelay/sources
+ExecStop=/bin/umount /srv/mediarelay/sources
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+[Unit]
+Description=MediaRelay Edge
+After=network.target mediarelay-network.service
+
+[Service]
+User=mediarelay
+Group=mediarelay
+SupplementaryGroups=plugdev
+Environment=MEDIARELAY_STATE=/var/lib/mediarelay
+Environment=MEDIARELAY_HOST=0.0.0.0
+Environment=MEDIARELAY_PTP=1
+EnvironmentFile=-/etc/mediarelay/edge.env
+ExecStart=/opt/mediarelay/venv/bin/mediarelay edge
+StateDirectory=mediarelay
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

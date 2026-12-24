@@ -1,0 +1,39 @@
+services:
+  edge:
+    image: ${MEDIARELAY_EDGE_IMAGE:-ghcr.io/ismola/mediarelay-edge:main}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    group_add: ["${MEDIARELAY_USB_GID:-46}"]
+    device_cgroup_rules: ["c 189:* rw"]
+    ports:
+      - "${MEDIARELAY_BIND:-0.0.0.0}:${MEDIARELAY_PORT:-8080}:8080"
+    environment:
+      MEDIARELAY_SOURCES: /sources
+      MEDIARELAY_PTP: "${MEDIARELAY_PTP:-1}"
+    volumes:
+      - type: bind
+        source: ${MEDIARELAY_ROOT:?Set MEDIARELAY_ROOT}
+        target: /state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MEDIARELAY_SOURCE_DIR:?Set MEDIARELAY_SOURCE_DIR}
+        target: /sources
+        read_only: true
+        bind:
+          create_host_path: false
+          propagation: ${MEDIARELAY_SOURCE_PROPAGATION:-rprivate}
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/mediarelay-network:/run/mediarelay-network:ro
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    mem_limit: 384m
+    pids_limit: 96
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

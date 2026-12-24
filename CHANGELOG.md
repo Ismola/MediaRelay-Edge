@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- El agente detiene DHCP y DNS del portal al recuperar Internet, antes de apagar el hotspot.
+
 ## 0.2.4
 
 - Instalación con un comando en Docker y en Linux nativo.

@@ -11,13 +11,13 @@ Usa Raspberry Pi OS Lite de 64 bits o un Linux basado en Debian con systemd. La 
 **Docker**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ismola/MediaRelay-Edge/v0.2.4/deploy/bootstrap.sh | sudo sh -s -- docker
+curl -fsSL https://raw.githubusercontent.com/Ismola/MediaRelay-Edge/v0.2.5/deploy/bootstrap.sh | sudo sh -s -- docker
 ```
 
 **Linux nativo**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ismola/MediaRelay-Edge/v0.2.4/deploy/bootstrap.sh | sudo sh -s -- native
+curl -fsSL https://raw.githubusercontent.com/Ismola/MediaRelay-Edge/v0.2.5/deploy/bootstrap.sh | sudo sh -s -- native
 ```
 
 Si hay varias radios, añade `--wifi INTERFAZ` al final del comando. Con `--wifi none` puedes utilizar solo la red disponible en el equipo.

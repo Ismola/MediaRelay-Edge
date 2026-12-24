@@ -32,4 +32,4 @@ Si hay varias radios, elige una con `--wifi INTERFACE`. Puedes instalar solo con
 
 Edge funciona por sí solo. Para ver y configurar tus dispositivos desde Internet, usa [MediaRelay Server](https://github.com/Ismola/MediaRelay-Server). Genera un código temporal en **Vinculación** y autorízalo una vez con tu cuenta de Server. Repite el paso para cada Pi. Podrás volver a iniciar sesión y gestionar todas, incluso cuando haya configuraciones pendientes de aplicar.
 
-Consulta [Portainer e instalación nativa](DEPLOYMENT.md), [hardware](HARDWARE.md), [red y hotspot](NETWORKING.md), [destinos](CONNECTORS.md) y [reglas](CONFIGURATION.md).
+Consulta [Portainer e instalación nativa](DEPLOYMENT.md), [hardware](HARDWARE.md), [red y hotspot](NETWORKING.md), [destinos](CONNECTORS.md) y [reglas](CONFIGURATION.md) y [pruebas](TESTING.md).

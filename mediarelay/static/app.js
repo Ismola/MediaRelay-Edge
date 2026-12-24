@@ -255,15 +255,18 @@ async function gallery() {
   }), rows, navigation, actions), detail);
 }
 
-function edgeHardware(status) {
+function edgeHardware(status, onStatus) {
   const hardware = node("div");
   let previous = JSON.stringify(status.hardware);
   hardware.append(hardwareView(status.hardware));
   hardwareTimer = setInterval(async () => {
     try {
-      const current = (await data("status")).hardware;
+      const state = await data("status");
+      if (!hardware.isConnected) return;
+      if (onStatus) onStatus(state);
+      const current = state.hardware;
       const snapshot = JSON.stringify(current);
-      if (hardware.isConnected && previous !== snapshot) {
+      if (previous !== snapshot) {
         hardware.replaceChildren(hardwareView(current));
         previous = snapshot;
       }
@@ -274,13 +277,20 @@ function edgeHardware(status) {
   return panel("Hardware", hardware);
 }
 
+function pairingMessage(status) {
+  const link = status.pairing;
+  if (link.paired) return (status.server_connected ? "Conectado a " : "Vinculado, sin conexión con ") + link.url;
+  if (link.code) return "Código temporal " + link.code;
+  return link.url ? "El código aparecerá cuando Edge pueda conectar con Server." : "Sin vincular";
+}
+
 async function edgeView() {
   if (active === "Resumen") {
     const status = await data("status");
-    view.replaceChildren(metrics([
+    view.replaceChildren(edgeHardware(status), metrics([
       ["Cámaras", status.cameras], ["Espacio disponible", formatBytes(status.storage_free)],
       ["Completadas", status.queue.COMPLETED || 0], ["En cola", status.queue.QUEUED || 0]
-    ]), edgeHardware(status), panel("Importación", node("p", status.import_error || status.sources.join(", ")),
+    ]), panel("Importación", node("p", status.import_error || status.sources.join(", ")),
       action("Buscar archivos", async () => {
         await data("import", "POST", {});
         feedback.textContent = "Importación programada.";
@@ -369,6 +379,7 @@ async function edgeView() {
     })));
   } else if (active === "Red") {
     const network = await data("network");
+    const known = await data("network/known").catch(() => ({networks: []}));
     const policy = network.desired_hotspot_mode || network.hotspot_mode || "no_internet";
     const state = network.hotspot_active ? "Punto de acceso activo" : "Punto de acceso apagado";
     const internet = network.internet === true ? "Internet disponible" : network.internet === false ? "Sin acceso a Internet" : "Conectividad en comprobación";
@@ -379,21 +390,26 @@ async function edgeView() {
       await data("network/policy", "POST", values);
       feedback.textContent = "Modo guardado. La Pi está aplicando el cambio.";
     }));
-    view.replaceChildren(control, panel("Conectividad local", node("p", network.state), action("Buscar redes", async () => {
+    view.replaceChildren(control, panel("Redes guardadas", entries(known.networks, item => entry(
+      item.ssid, "Prioridad " + item.priority
+    ), "Todavía no hay redes añadidas en Edge.")), panel("Conectividad local", node("p", network.state), action("Buscar redes", async () => {
       const networks = await data("network/scan");
       feedback.textContent = networks.ssids.join(", ") || "No se detectaron redes.";
     })), panel("Añadir Wi-Fi", node("p", "Al aplicar el cambio puede interrumpirse el punto de acceso."),
-      form([field("ssid", "Nombre de la red", "text"), field("password", "Contraseña", "password")], "Conectar",
+      form([field("ssid", "Nombre de la red", "text"), field("password", "Contraseña", "password"),
+        field("priority", "Prioridad (0 a 100)", "number", 10),
+        checkField("save_only", "Guardar para más tarde", false)], "Guardar red",
         async values => {
-          await data("network", "POST", values);
-          feedback.textContent = "Conexión programada.";
+          await data("network", "POST", {...values, priority: Number(values.priority), save_only: values.save_only === "1"});
+          feedback.textContent = values.save_only ? "Red guardada para el próximo intento de conexión." : "Conexión programada.";
         })
     ));
   } else {
     const status = await data("status");
     const link = status.pairing;
-    const message = link.paired ? (status.server_connected ? "Conectado a " : "Vinculado, sin conexión con ") + link.url : link.code ? "Código temporal " + link.code : "Sin vincular";
-    view.replaceChildren(panel("Vinculación", node("p", message), form([
+    const message = node("p", pairingMessage(status));
+    message.setAttribute("aria-live", "polite");
+    view.replaceChildren(panel("Vinculación", message, form([
       field("url", "URL de MediaRelay Server", "url", link.url || status.default_server_url),
       field("name", "Nombre del dispositivo", "text", link.name || "")
     ], link.paired ? "Cambiar servidor" : "Solicitar código", async values => {
@@ -403,8 +419,11 @@ async function edgeView() {
       const result = await data("link", "POST", values);
       await render();
       feedback.textContent = result.status === "paired" ? "La Raspberry Pi ya está vinculada a este servidor." :
-        "Solicitud pendiente. Actualiza para ver el código.";
-    }), action("Desvincular localmente", async () => { await data("link", "DELETE"); await render(); })), edgeHardware(status));
+        "Solicitud de vinculación guardada.";
+    }), action("Desvincular localmente", async () => { await data("link", "DELETE"); await render(); })), edgeHardware(status, next => {
+      const text = pairingMessage(next);
+      if (text !== message.textContent) message.textContent = text;
+    }));
     if (status.config_conflict) view.append(panel("Conflicto de configuración", action("Aplicar configuración de Server", async () => {
       await data("settings/accept-remote", "POST", {});
       feedback.textContent = "Actualización pendiente.";

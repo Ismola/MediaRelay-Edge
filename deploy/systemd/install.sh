@@ -11,14 +11,31 @@ case "$mode" in
   edge|network) ;;
   *) echo "Usage: install.sh [edge|network] [wifi-interface]" >&2; exit 2 ;;
 esac
-wifi=${2:-}
+wifi=${2:-none}
 case "$wifi" in
   *[!a-zA-Z0-9_.-]*) echo "Invalid interface name." >&2; exit 2 ;;
 esac
 
+if [ "$wifi" = auto ]; then
+  wifi=none
+  if command -v nmcli >/dev/null && systemctl is-active --quiet NetworkManager.service; then
+    radios=$(nmcli --terse --fields DEVICE,TYPE,STATE device status | awk -F: '$2 == "wifi" && $3 != "unmanaged" {print $1}')
+    case "$radios" in
+      "") ;;
+      *'
+'*) echo "Multiple Wi-Fi interfaces found. Use an explicit interface to enable the hotspot." ;;
+      *) wifi=$radios ;;
+    esac
+  fi
+fi
+if [ "$wifi" != none ]; then
+  nmcli device show "$wifi" >/dev/null
+fi
+
 project=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 apt-get update
 apt-get install -y --no-install-recommends python3-venv gphoto2 udev
+getent group plugdev >/dev/null || groupadd --system plugdev
 getent group mediarelay >/dev/null || groupadd --system --gid 10001 mediarelay
 [ "$(getent group mediarelay | cut -d: -f3)" = 10001 ]
 getent passwd mediarelay >/dev/null || useradd --system --uid 10001 --gid mediarelay --home-dir /var/lib/mediarelay --shell /usr/sbin/nologin mediarelay
@@ -41,7 +58,8 @@ if [ "$mode" = edge ]; then
   fi
   install -m 0644 "$project/deploy/systemd/mediarelay-edge.service" /etc/systemd/system/
 fi
-if [ -n "$wifi" ]; then
+if [ "$wifi" != none ]; then
+  apt-get install -y --no-install-recommends dnsmasq-base
   command -v nmcli >/dev/null
   if [ ! -e /etc/mediarelay/network.env ]; then
     install -m 0600 /dev/null /etc/mediarelay/network.env
@@ -50,11 +68,15 @@ if [ -n "$wifi" ]; then
   install -m 0644 "$project/deploy/systemd/mediarelay-network.service" /etc/systemd/system/
 fi
 systemctl daemon-reload
-if [ -n "$wifi" ]; then
+if [ "$wifi" != none ]; then
   systemctl enable --now mediarelay-network.service
   systemctl restart mediarelay-network.service
 fi
 if [ "$mode" = edge ]; then
   systemctl enable --now mediarelay-edge.service
   systemctl restart mediarelay-edge.service
+fi
+
+if [ "$mode" = edge ]; then
+  "$project/deploy/setup-info.sh" native
 fi

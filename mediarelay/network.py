@@ -5,6 +5,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import socketserver
 import subprocess
 import threading
@@ -14,6 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+from .portal import ADDRESS, Portal
 from .web import private_write
 
 LOG = logging.getLogger(__name__)
@@ -68,6 +70,17 @@ class Manager:
         ssid = os.environ.get("MEDIARELAY_HOTSPOT_SSID", "MediaRelay-" + machine)
         password = password_file.read_text().strip()
         validate_wifi(ssid, password, 0)
+        self.wifi_ssid = ssid
+        self.hotspot_password = password
+        self.portal = (
+            Portal(
+                self.interface,
+                int(os.environ.get("MEDIARELAY_PORTAL_TARGET_PORT", "8080")),
+            )
+            if os.environ.get("MEDIARELAY_CAPTIVE_PORTAL", "1") == "1"
+            and shutil.which("dnsmasq")
+            else None
+        )
         self.hotspot = self.profile(ssid, password, ap=True)
         self.preferred = root / "known"
         self.mode_file = root / "hotspot-mode"
@@ -81,7 +94,6 @@ class Manager:
         self.hotspot_active = False
         self.internet_available = None
         self.state = "checking"
-        self.wifi_ssid = ssid
         self.online_checks = 0
         self.offline_checks = 0
         self.last_retry = time.monotonic()
@@ -104,8 +116,8 @@ class Manager:
         )
         keyfile = PROFILE_ROOT / f"mediarelay-{identifier}.nmconnection"
         if ap:
-            # NetworkManager provides DHCP on the private network.
-            ipv4 = "method=shared\naddress1=192.168.50.1/24\nnever-default=true"
+            method = "manual" if self.portal else "shared"
+            ipv4 = f"method={method}\naddress1={ADDRESS}/24\nnever-default=true"
         else:
             ipv4 = "method=auto"
         profile = "\n".join(
@@ -161,10 +173,46 @@ class Manager:
                     continue
         return False
 
+    def activate_hotspot(self):
+        identifier = self.hotspot[0]
+        if self.active() != identifier or (self.portal and not self.portal.active):
+            nm(
+                "connection",
+                "up",
+                "uuid",
+                identifier,
+                "ifname",
+                self.interface,
+                timeout=25,
+            )
+        if self.portal:
+            try:
+                self.portal.start()
+            except OSError:
+                LOG.warning("hotspot_portal_unavailable")
+                self.portal.stop()
+                self.portal = None
+                self.hotspot = self.profile(
+                    self.wifi_ssid, self.hotspot_password, ap=True
+                )
+                nm(
+                    "connection",
+                    "up",
+                    "uuid",
+                    identifier,
+                    "ifname",
+                    self.interface,
+                    timeout=25,
+                )
+        self.hotspot_active = True
+        self.state = "hotspot"
+
     def join(self, ssid, password, priority):
         active = self.active()
         self.state = "connecting"
         identifier, keyfile, previous = self.profile(ssid, password, priority)
+        if self.portal:
+            self.portal.stop()
         try:
             nm(
                 "connection",
@@ -183,6 +231,9 @@ class Manager:
             else:
                 private_write(keyfile, previous)
                 nm("connection", "load", str(keyfile))
+            if active == self.hotspot[0]:
+                self.activate_hotspot()
+                return
             if active:
                 nm(
                     "connection",
@@ -198,17 +249,21 @@ class Manager:
             )
             self.hotspot_active = self.state == "hotspot"
             return
-        known = (
-            json.loads(self.preferred.read_text()) if self.preferred.exists() else []
-        )
-        known = [row for row in known if row[1] != identifier]
-        known.append([priority, identifier])
-        private_write(self.preferred, json.dumps(sorted(known, reverse=True)))
+        self.remember(identifier, priority)
         self.online_checks = 1
         self.offline_checks = 0
         self.hotspot_active = False
         self.internet_available = True
         self.state = "online"
+
+    def known(self):
+        return json.loads(self.preferred.read_text()) if self.preferred.exists() else []
+
+    def remember(self, identifier, priority):
+        known = self.known()
+        known = [row for row in known if row[1] != identifier]
+        known.append([priority, identifier])
+        private_write(self.preferred, json.dumps(sorted(known, reverse=True)))
 
     def set_policy(self, mode):
         if mode not in HOTSPOT_MODES:
@@ -221,19 +276,10 @@ class Manager:
     def reconcile(self):
         hotspot = self.hotspot[0]
         active = self.active()
+        if active != hotspot and self.portal:
+            self.portal.stop()
         if self.hotspot_mode == "always":
-            if active != hotspot:
-                nm(
-                    "connection",
-                    "up",
-                    "uuid",
-                    hotspot,
-                    "ifname",
-                    self.interface,
-                    timeout=25,
-                )
-            self.hotspot_active = True
-            self.state = "hotspot"
+            self.activate_hotspot()
             self.internet_available = self.internet()
             return
         self.hotspot_active = active == hotspot
@@ -242,6 +288,8 @@ class Manager:
             self.online_checks += 1
             self.offline_checks = 0
             if active == hotspot and self.online_checks >= 2:
+                if self.portal:
+                    self.portal.stop()
                 nm("connection", "down", "uuid", hotspot)
                 self.hotspot_active = False
             self.state = "online"
@@ -252,11 +300,13 @@ class Manager:
             self.state = "checking"
             return
         if active == hotspot and time.monotonic() - self.last_retry < self.retry_after:
-            self.state = "hotspot"
+            self.activate_hotspot()
             return
         self.last_retry = time.monotonic()
         if active == hotspot and self.preferred.exists():
-            for _, identifier in json.loads(self.preferred.read_text()):
+            if self.portal:
+                self.portal.stop()
+            for _, identifier in self.known():
                 try:
                     nm(
                         "connection",
@@ -274,18 +324,7 @@ class Manager:
                         return
                 except subprocess.SubprocessError:
                     continue
-        if self.active() != hotspot:
-            nm(
-                "connection",
-                "up",
-                "uuid",
-                hotspot,
-                "ifname",
-                self.interface,
-                timeout=25,
-            )
-        self.hotspot_active = True
-        self.state = "hotspot"
+        self.activate_hotspot()
 
     def work(self):
         interval = 0
@@ -299,6 +338,9 @@ class Manager:
                     if operation == "policy":
                         self.set_policy(request["mode"])
                         self.reconcile()
+                    elif operation == "remember":
+                        identifier, _, _ = self.profile(**request)
+                        self.remember(identifier, request["priority"])
                     elif self.hotspot_mode == "no_internet":
                         self.join(**request)
             except (OSError, ValueError, subprocess.SubprocessError):
@@ -330,8 +372,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "hotspot_mode": manager.hotspot_mode,
                     "hotspot_active": manager.hotspot_active,
                     "internet": manager.internet_available,
+                    "portal_active": bool(manager.portal and manager.portal.active),
                 }
             )
+        elif self.path == "/known":
+            networks = []
+            for priority, identifier in manager.known():
+                try:
+                    ssid = nm(
+                        "-g",
+                        "802-11-wireless.ssid",
+                        "connection",
+                        "show",
+                        "uuid",
+                        identifier,
+                        timeout=4,
+                    )
+                except subprocess.SubprocessError:
+                    continue
+                if ssid:
+                    networks.append({"ssid": ssid, "priority": priority})
+            self.reply({"networks": networks})
         elif self.path == "/scan":
             try:
                 output = nm(
@@ -365,6 +426,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not 1 <= length <= 2048:
                 raise ValueError
             body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
             if self.path == "/policy":
                 if (
                     not isinstance(body, dict)
@@ -374,11 +437,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ValueError
                 manager.tasks.put_nowait(("policy", body))
             else:
+                save_only = body.pop("save_only", False)
+                if not isinstance(save_only, bool):
+                    raise ValueError
                 validate_wifi(**body)
-                if manager.hotspot_mode == "always":
+                if manager.hotspot_mode == "always" and not save_only:
                     self.reply({"error": "hotspot_radio_reserved"}, 409)
                     return
-                manager.tasks.put_nowait(("join", body))
+                manager.tasks.put_nowait(("remember" if save_only else "join", body))
         except (ValueError, TypeError):
             self.reply({"error": "invalid_network_request"}, 422)
         except queue.Full:

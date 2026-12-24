@@ -9,6 +9,7 @@ SupplementaryGroups=plugdev
 Environment=MEDIARELAY_STATE=/var/lib/mediarelay
 Environment=MEDIARELAY_HOST=0.0.0.0
 Environment=MEDIARELAY_PTP=1
+Environment=MEDIARELAY_AUTO_PAIR=1
 EnvironmentFile=-/etc/mediarelay/edge.env
 ExecStart=/opt/mediarelay/venv/bin/mediarelay edge
 StateDirectory=mediarelay

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+- Instalación con un comando en Docker y en Linux nativo.
+- Portal de configuración en el hotspot con una URL de respaldo.
+- Solicitud inicial de vinculación con código visible en la web y el registro local.
+- Lista de redes Wi-Fi guardadas, con prioridad y opción de preparar una red para más tarde.
+
 ## 0.2.3
 
 - Inventario visual de la placa y de cámaras, lectores y otros periféricos USB detectados.

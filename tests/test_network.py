@@ -3,6 +3,7 @@ from mediarelay.network import Manager, validate_wifi
 
 def test_ap_policy_requires_consecutive_failures_and_recovers(monkeypatch, tmp_path):
     manager = Manager.__new__(Manager)
+    manager.portal = None
     manager.interface = "wifi-test"
     manager.active = lambda: (
         "station" if not changes or changes[-1][1] == "down" else "hotspot"
@@ -46,6 +47,7 @@ def test_wifi_credentials_validation():
 
 def test_always_on_keeps_hotspot_with_valid_internet(monkeypatch, tmp_path):
     manager = Manager.__new__(Manager)
+    manager.portal = None
     manager.interface = "wifi-test"
     manager.mode_file = tmp_path / "hotspot-mode"
     manager.hotspot = ("ap", None, None)

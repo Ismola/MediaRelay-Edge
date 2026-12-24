@@ -70,3 +70,5 @@ de 0.2.0 si necesitas recuperar un binario anterior con el esquema 0.1.x.
 ## Servidor de vinculación
 
 En **Vinculación** puedes elegir la URL HTTPS de Server. La dirección predeterminada es `https://mediarelay.ismola.dev`. Los administradores pueden cambiar el valor inicial con `MEDIARELAY_DEFAULT_SERVER_URL` en el archivo de entorno de Docker Compose o del servicio nativo. Una vinculación activa conserva su URL. Al elegir otra, autoriza el nuevo código en la cuenta del servidor elegido.
+
+Los instaladores habilitan `MEDIARELAY_AUTO_PAIR=1` para solicitar el primer código cuando Edge pueda alcanzar Server. Puedes elegir otro Server en la web local o mediante `MEDIARELAY_DEFAULT_SERVER_URL` antes de instalar. Usa `MEDIARELAY_AUTO_PAIR=0` para arrancar sin solicitar ese primer código.

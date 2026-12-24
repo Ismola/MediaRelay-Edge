@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import threading
@@ -94,6 +95,21 @@ class Relay:
 
             self.id = uuid.uuid4().hex
             self.catalog.set("id", self.id)
+        if (
+            os.environ.get("MEDIARELAY_AUTO_PAIR") == "1"
+            and self.catalog.get("connection") is None
+        ):
+            name = os.environ.get("MEDIARELAY_DEVICE_NAME") or platform.node()
+            self.catalog.set(
+                "connection",
+                json.dumps(
+                    {
+                        "url": self.default_server_url,
+                        "name": name[:64] or "MediaRelay Edge",
+                        "proof": token(),
+                    }
+                ),
+            )
         self.folders = {
             f"folder-{index}": Path(item)
             for index, item in enumerate(
@@ -393,6 +409,7 @@ class Relay:
             timeout=12, trust_env=False, headers={"User-Agent": agent}
         ) as client:
             delay = 2
+            last_code = None
             while True:
                 connection = self.catalog.get("connection")
                 if connection and connection != "{}":
@@ -414,6 +431,14 @@ class Relay:
                             with self.lock:
                                 if self.catalog.get("connection") == connection:
                                     self.catalog.set("connection", json.dumps(settings))
+                                    code = payload.get("code")
+                                    if (
+                                        isinstance(code, str)
+                                        and re.fullmatch(r"[a-f0-9]{16}", code)
+                                        and code != last_code
+                                    ):
+                                        LOG.info("Código de vinculación: %s", code)
+                                    last_code = code
                         else:
                             info = await client.get(url + "/api/v1/info")
                             info.raise_for_status()
@@ -879,6 +904,7 @@ class WiFi(Contract):
     ssid: str = Field(min_length=1, max_length=32)
     password: SecretStr
     priority: int = Field(default=10, ge=0, le=100)
+    save_only: bool = False
 
 
 @app.get("/api/v1/network")
@@ -909,6 +935,11 @@ def network_scan(relay=Depends(authenticated)):
     return network_request("GET", "/scan")
 
 
+@app.get("/api/v1/network/known")
+def network_known(relay=Depends(authenticated)):
+    return network_request("GET", "/known")
+
+
 @app.post("/api/v1/network")
 def network_join(body: WiFi, relay=Depends(authenticated)):
     return network_request(
@@ -918,6 +949,7 @@ def network_join(body: WiFi, relay=Depends(authenticated)):
             "ssid": body.ssid,
             "password": body.password.get_secret_value(),
             "priority": body.priority,
+            **({"save_only": True} if body.save_only else {}),
         },
     )
 

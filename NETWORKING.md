@@ -19,11 +19,16 @@ local y registra el modo efectivo en el siguiente estado.
 El hotspot predeterminado usa `192.168.50.1` y una clave aleatoria de
 instalación disponible al administrador en
 `/var/lib/mediarelay-network/hotspot-password`. La conexión local a Edge
-usa su clave de acceso propia. Tras conectar el móvil al hotspot, abre
-`http://192.168.50.1:8080` manualmente en el navegador. El código temporal
+usa su clave de acceso propia. El portal ofrece esa pantalla a los sistemas
+que detectan portales cautivos por HTTP. También puedes abrir
+`http://192.168.50.1:8080` desde el navegador del móvil. El código temporal
 de vinculación se usa una vez por dispositivo y servidor.
 
 Configura el valor inicial con `MEDIARELAY_HOTSPOT_MODE`, cuyo valor
 predeterminado es `no_internet`. Los ajustes posteriores tienen prioridad.
 Los intervalos se configuran mediante `MEDIARELAY_PROBE_INTERVAL` y
 `MEDIARELAY_WIFI_RETRY_INTERVAL` en `/etc/mediarelay/network.env`.
+
+El portal usa DHCP y DNS limitados a la interfaz asignada mientras el hotspot
+está activo. Para conservar el DHCP de NetworkManager y usar el acceso web
+manual, configura `MEDIARELAY_CAPTIVE_PORTAL=0` en `/etc/mediarelay/network.env`.

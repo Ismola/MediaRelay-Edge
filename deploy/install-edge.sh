@@ -61,24 +61,7 @@ if ! docker compose up --help | grep -q -- '--wait'; then
 fi
 systemctl enable --now docker.service
 
-if [ "$wifi" = auto ]; then
-  wifi=none
-  if command -v nmcli >/dev/null && systemctl is-active --quiet NetworkManager.service; then
-    radios=$(nmcli --terse --fields DEVICE,TYPE,STATE device status | awk -F: '$2 == "wifi" && $3 != "unmanaged" {print $1}')
-    case "$radios" in
-      "") ;;
-      *'
-'*) echo "Multiple Wi-Fi interfaces found. Use --wifi INTERFACE to enable the hotspot." ;;
-      *) wifi=$radios ;;
-    esac
-  fi
-fi
-if [ "$wifi" = none ]; then
-  "$project/deploy/systemd/install.sh" network
-else
-  nmcli device show "$wifi" >/dev/null
-  "$project/deploy/systemd/install.sh" network "$wifi"
-fi
+"$project/deploy/systemd/install.sh" network "$wifi"
 
 deployment=/etc/mediarelay/docker
 install -d -m 0750 "$deployment"
@@ -96,15 +79,17 @@ if [ -r /proc/device-tree/model ] && ! grep -q '^MEDIARELAY_HARDWARE_MODEL=' "$d
     printf 'MEDIARELAY_HARDWARE_MODEL=%s\n' "$model" >> "$deployment/.env"
   fi
 fi
+if ! grep -q '^MEDIARELAY_DEVICE_NAME=' "$deployment/.env"; then
+  name=$(hostname -s | LC_ALL=C tr -cd 'A-Za-z0-9._-')
+  printf 'MEDIARELAY_DEVICE_NAME=%s\n' "$name" >> "$deployment/.env"
+fi
+if ! grep -q '^MEDIARELAY_USB_GID=' "$deployment/.env"; then
+  group=$(getent group plugdev | cut -d: -f3)
+  printf 'MEDIARELAY_USB_GID=%s\n' "$group" >> "$deployment/.env"
+fi
 docker compose --project-name mediarelay-edge --project-directory "$deployment" --env-file "$deployment/.env" -f "$deployment/compose.yml" config --quiet
 MEDIARELAY_EDGE_IMAGE="$image" docker compose --project-name mediarelay-edge --project-directory "$deployment" --env-file "$deployment/.env" -f "$deployment/compose.yml" up -d --pull always --wait --wait-timeout 90
 sed -i '/^MEDIARELAY_EDGE_IMAGE=/d' "$deployment/.env"
 printf 'MEDIARELAY_EDGE_IMAGE=%s\n' "$image" >> "$deployment/.env"
 
-address=$(hostname -I | awk '{print $1}')
-printf '\nOpen http://%s:8080 from the same local network.\n' "${address:-127.0.0.1}"
-printf 'Read the local access key with sudo cat /var/lib/mediarelay/access-token\n'
-if [ "$wifi" != none ]; then
-  printf 'When the hotspot is active, open http://192.168.50.1:8080 and get its Wi-Fi key with\n'
-  printf 'sudo cat /var/lib/mediarelay-network/hotspot-password\n'
-fi
+"$project/deploy/setup-info.sh" docker

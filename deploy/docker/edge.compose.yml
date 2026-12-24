@@ -1,7 +1,7 @@
 name: mediarelay-edge
 services:
   edge:
-    image: ${MEDIARELAY_EDGE_IMAGE:-ghcr.io/ismola/mediarelay-edge:0.2.3}
+    image: ${MEDIARELAY_EDGE_IMAGE:-ghcr.io/ismola/mediarelay-edge:0.2.4}
     restart: unless-stopped
     init: true
     read_only: true
@@ -16,6 +16,8 @@ services:
       MEDIARELAY_PTP: "${MEDIARELAY_PTP:-1}"
       MEDIARELAY_HARDWARE_MODEL: "${MEDIARELAY_HARDWARE_MODEL:-}"
       MEDIARELAY_DEFAULT_SERVER_URL: "${MEDIARELAY_DEFAULT_SERVER_URL:-}"
+      MEDIARELAY_AUTO_PAIR: "${MEDIARELAY_AUTO_PAIR:-1}"
+      MEDIARELAY_DEVICE_NAME: "${MEDIARELAY_DEVICE_NAME:-}"
     volumes:
       - type: bind
         source: ${MEDIARELAY_ROOT:?Set MEDIARELAY_ROOT}

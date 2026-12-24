@@ -17,8 +17,9 @@ def metadata(file, extension):
     except ModuleNotFoundError:
         return {}
 
+    formats = ["JPEG", "PNG", "WEBP"] if extension in IMAGE_EXTENSIONS else ["TIFF"]
     try:
-        with Image.open(file) as image:
+        with Image.open(file, formats=formats) as image:
             exif = image.getexif()
             image_ifd = exif.get_ifd(0x8769)
             tags = {

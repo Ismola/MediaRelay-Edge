@@ -7,3 +7,7 @@ Treat attached storage as untrusted. Mount folders read-only, skip symlinks, val
 An Edge administrator can configure destinations accessible from that device. Treat local administrators and configured endpoint URLs as trusted. Redirects are disabled to prevent credentials crossing origins. Server never opens device-provided URLs or accepts uploads.
 
 Report vulnerabilities privately through GitHub's private vulnerability reporting when enabled, or contact the repository owner privately.
+
+## Image processing
+
+Edge opens JPEG, PNG and WebP for previews. Metadata extraction also recognizes TIFF-based raw formats. It does not evaluate Pillow ImageMath expressions. The dependency audit temporarily exempts only [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), which requires an ImageMath integer division or modulo operation. Remove the exemption after updating to Pillow 13.1 or later.

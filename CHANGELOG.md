@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- La pantalla de acceso local enlaza al repositorio de Edge en GitHub.
+- Docker Compose utiliza una versión fija y la documentación explica cómo actualizar manualmente.
+
 ## 0.2.0
 
 - Edge now ships from its own repository with a Raspberry Pi installer.

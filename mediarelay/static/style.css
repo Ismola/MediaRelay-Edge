@@ -23,6 +23,8 @@ p { margin: .5rem 0; }
 .panel, .metric { padding: 1.25rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
 .panel + .panel { margin-top: .75rem; }
 .auth { max-width: 29rem; margin: min(12vh, 7rem) auto 0; padding: 1.7rem; }
+.auth-source { margin-top: 1.15rem; font-size: .9rem; }
+.auth-source a { color: var(--accent); text-underline-offset: .15em; }
 #auth-feedback { text-align: center; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(11rem,1fr)); gap: .8rem; margin-bottom: .85rem; }
 .metric strong { display: block; margin-top: .4rem; font-size: 1.65rem; overflow-wrap: anywhere; }

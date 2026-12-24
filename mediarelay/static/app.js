@@ -1,4 +1,5 @@
 const auth = document.querySelector("#auth");
+const authContent = document.querySelector("#auth-content");
 const workspace = document.querySelector("#workspace");
 const feedback = document.querySelector("#feedback");
 const authFeedback = document.querySelector("#auth-feedback");
@@ -120,7 +121,7 @@ async function signIn(values) {
 }
 
 function loginView() {
-  auth.replaceChildren(node("h1", "MediaRelay"), node("p", "Acceso al dispositivo local"),
+  authContent.replaceChildren(node("h1", "MediaRelay"), node("p", "Acceso al dispositivo local"),
     form([field("password", "Clave de acceso", "password")], "Entrar", signIn, authFeedback));
 }
 

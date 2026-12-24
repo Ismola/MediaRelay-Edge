@@ -1,6 +1,7 @@
+name: mediarelay-edge
 services:
   edge:
-    image: ${MEDIARELAY_EDGE_IMAGE:-ghcr.io/ismola/mediarelay-edge:main}
+    image: ${MEDIARELAY_EDGE_IMAGE:-ghcr.io/ismola/mediarelay-edge:0.2.1}
     restart: unless-stopped
     init: true
     read_only: true

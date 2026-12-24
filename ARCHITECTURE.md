@@ -20,7 +20,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   GitHub --> Actions --> GHCR
-  GHCR --> Portainer --> Edge
+  GHCR -->|Manual update to a chosen version| Compose[Docker Compose] --> Edge
   GHCR --> Updater[Argo CD Image Updater] --> GitOps --> ArgoCD --> Server
   Client --> Tunnel[Cloudflare Tunnel] --> Traefik --> Server
   Server --> PostgreSQL[(Existing PostgreSQL)]
@@ -30,7 +30,7 @@ flowchart LR
 
 Homelab's ApplicationSet watches `gitops/apps/*` on its default branch, creates namespaces and reconciles automatically. Image Updater v1.2.2 uses a Git credential Secret and writes digests back to Kustomize. Traefik uses Gateway API HTTPRoutes. Cloudflare Tunnel receives its configuration externally. The PostgreSQL StatefulSet declares 17-alpine and Longhorn storage; provision a dedicated database and login role, inject runtime credentials through a namespaced Secret and run migrations as an Argo hook. The Longhorn policy is distinct from a logical database dump, so check both recovery paths with the operator before relying on backups.
 
-The existing Docker host runs Portainer-managed Compose, with bind mounts under a configurable per-service root. OpenCloud and Immich use rolling image tags there, so the exact installed versions require runtime verification. Copy the specific WebDAV URL from OpenCloud's space information and use a scoped app token. Immich uses its upload API and an asset checksum. The ARM64 test Pi responds over Ethernet with NetworkManager and Portainer Business Edition. USB enumeration during discovery showed only controllers and a hub, so physical camera validation requires another enumeration with the camera powered on.
+The existing Docker host runs Portainer-managed Compose, with bind mounts under a configurable per-service root. OpenCloud and Immich use rolling image tags there, so the exact installed versions require runtime verification. Copy the specific WebDAV URL from OpenCloud's space information and use a scoped app token. Immich uses its upload API and an asset checksum. The ARM64 test Pi runs Edge with Docker Compose and NetworkManager. Its container starts on reboot using the installed image version. The operator chooses and applies a version manually. Physical validation on the Pi covered Nikon D3000 JPEG and NEF import, local hotspot access and a verified OpenCloud upload.
 
 ## Initial hardware acceptance
 

@@ -20,7 +20,7 @@ jobs:
           python-version: '3.13'
       - run: pip install '.[edge,dev]' pip-audit
       - run: ruff check . && ruff format --check .
-      - run: node --check mediarelay/static/app.js
+      - run: for module in mediarelay/static/*.js; do node --check "$module" || exit 1; done
       - run: pytest -q
       # Pillow 13.0: Edge only reads metadata and resizes images. It never uses ImageMath.
       # Remove this exception when Pillow 13.1 with the upstream fix is published.

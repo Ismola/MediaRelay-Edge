@@ -1,12 +1,17 @@
 #!/bin/sh
 set -eu
 
-if [ "$(id -u)" -ne 0 ] || [ "$#" -ne 2 ]; then
-  echo "Usage: sudo register-usb.sh NAME FILESYSTEM-UUID" >&2
+if [ "$(id -u)" -ne 0 ] || [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "Usage: sudo register-usb.sh NAME FILESYSTEM-UUID [--writable]" >&2
   exit 2
 fi
 label=$1
 uuid=$2
+case "${3:-}" in
+  "") access=ro ;;
+  --writable) access=rw ;;
+  *) echo "Invalid option. Use --writable or omit it." >&2; exit 2 ;;
+esac
 case "$label" in
   ""|*[!a-zA-Z0-9_-]*) echo "Invalid source name." >&2; exit 2 ;;
 esac
@@ -31,6 +36,12 @@ if [ -e "$unit_path" ] || [ -e "$rules" ]; then
   echo "This name is already registered. Use a different label or remove the old registration." >&2
   exit 1
 fi
+options="$access,nosuid,nodev,noexec,x-systemd.device-bound"
+if [ "$access" = rw ]; then
+  case "$(lsblk -dnro FSTYPE -- "$source")" in
+    vfat|exfat) options="$options,uid=$(id -u mediarelay),gid=$(id -g mediarelay),umask=0077" ;;
+  esac
+fi
 
 install -d -m 0755 /srv/mediarelay/sources
 install -m 0644 "$project/mediarelay-sources.service" /etc/systemd/system/
@@ -48,7 +59,7 @@ JobTimeoutSec=20s
 [Mount]
 What=$source
 Where=$target
-Options=ro,nosuid,nodev,noexec,x-systemd.device-bound
+Options=$options
 TimeoutSec=15
 UNIT
 printf 'SUBSYSTEM=="block", ACTION=="add|change", ENV{ID_FS_UUID}=="%s", TAG+="systemd", ENV{SYSTEMD_WANTS}+="%s"\n' "$uuid" "$unit" > "$rules"

@@ -8,19 +8,20 @@
   <script type="module" src="/static/app.js"></script>
 </head>
 <body data-service="edge">
-  <header><div class="brand"><span class="mark" aria-hidden="true">↗</span><strong>MediaRelay</strong><small>Edge</small></div><button id="logout" hidden>Cerrar sesión</button></header>
+  <header><div class="topbar"><div class="brand"><span class="mark" aria-hidden="true">↗</span><strong>MediaRelay</strong><small>Edge</small></div><button id="logout" hidden>Cerrar sesión</button></div></header>
   <main>
     <section id="auth" class="auth panel">
       <div id="auth-content"></div>
+      <p id="auth-feedback" role="status"></p>
       <p class="auth-source"><a href="https://github.com/Ismola/MediaRelay-Edge">Ver en GitHub</a></p>
     </section>
     <div id="workspace" hidden>
-      <div class="mast"><div><p>Distributed media delivery</p><h1>Edge</h1></div><button id="refresh">Actualizar</button></div>
+      <div class="mast"><div><h1 id="page-title"></h1><p id="page-description"></p></div><button id="refresh">Actualizar</button></div>
       <nav aria-label="Secciones" id="nav"></nav>
+      <nav aria-label="Ajustes del dispositivo" id="settings-nav" hidden></nav>
       <p id="feedback" aria-live="polite"></p>
       <section id="view"></section>
     </div>
-    <p id="auth-feedback" aria-live="polite"></p>
   </main>
 </body>
 </html>

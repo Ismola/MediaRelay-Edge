@@ -1,4 +1,6 @@
+import {destinationSettings, deviceSettings, transferSettings, jobLabels} from "./preferences.js";
 import {hardwareView} from "./hardware.js";
+import {connectionLabel, networkPanel} from "./network-panel.js";
 
 const auth = document.querySelector("#auth");
 const authContent = document.querySelector("#auth-content");
@@ -11,6 +13,8 @@ const logout = document.querySelector("#logout");
 let access = sessionStorage.getItem("mediarelayAccess") || "";
 let active = "Resumen";
 let hardwareTimer = null;
+let networkTimer = null;
+let settingsTab = "Red";
 
 function node(tag, value, className) {
   const item = document.createElement(tag);
@@ -69,7 +73,9 @@ function form(fields, label, submit, message = feedback) {
   const result = node("form");
   const button = node("button", label, "primary");
   button.type = "submit";
-  result.append(...fields, button);
+  const controls = node("div", undefined, "form-actions");
+  controls.append(button);
+  result.append(...fields, controls);
   result.addEventListener("submit", async event => {
     event.preventDefault();
     message.textContent = "";
@@ -86,7 +92,7 @@ function form(fields, label, submit, message = feedback) {
 }
 function entries(items, render, empty) {
   const listing = node("div");
-  if (!items.length) listing.append(node("p", empty));
+  if (!items.length) listing.append(node("p", empty, "empty"));
   for (const item of items) listing.append(render(item));
   return listing;
 }
@@ -96,9 +102,22 @@ function entry(title, subtitle, actions = []) {
   label.append(node("strong", title), node("small", subtitle));
   const buttons = node("div", undefined, "actions");
   buttons.append(...actions);
-  row.append(label, buttons);
+  row.append(label);
+  if (actions.length) row.append(buttons);
   return row;
 }
+function toolbar(...buttons) {
+  const group = node("div", undefined, "actions");
+  group.append(...buttons);
+  return group;
+}
+
+function heading(title, description) {
+  const group = node("div", undefined, "auth-heading");
+  group.append(node("h1", title), node("p", description));
+  return group;
+}
+
 function metrics(values) {
   const grid = node("div", undefined, "grid");
   for (const [label, value] of values) {
@@ -124,7 +143,7 @@ async function signIn(values) {
 }
 
 function loginView() {
-  authContent.replaceChildren(node("h1", "MediaRelay"), node("p", "Acceso al dispositivo local"),
+  authContent.replaceChildren(heading("Entra en tu dispositivo", "Usa la clave de acceso local de tu Raspberry Pi."),
     form([field("password", "Clave de acceso", "password")], "Entrar", signIn, authFeedback));
 }
 
@@ -153,7 +172,8 @@ function checkField(name, label, value) {
   return wrapper;
 }
 
-const hotspotOptions = [["no_internet", "Solo sin acceso a Internet"], ["always", "Siempre encendido"]];
+const ui = {node, panel, toolbar, form, field, checkField, selectField, action, entries, entry, metrics, feedback};
+const settingsTabs = ["Red", "Destinos y reglas", "Almacenamiento", "Vinculación"];
 
 function formatBytes(bytes) {
   return new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(bytes / 1073741824) + " GB";
@@ -198,7 +218,7 @@ async function gallery() {
       action("Ver transferencias", async () => {
         const jobs = await data("jobs?asset=" + asset.sha256);
         detail.replaceChildren(panel(asset.name, entries(jobs, job => entry(
-          job.destination, job.status + (job.error ? " · " + job.error : "")
+          job.destination, jobLabels[job.status] || job.status
         ), "Sin trabajos registrados.")));
       })
     ];
@@ -212,6 +232,21 @@ async function gallery() {
         image.addEventListener("error", () => URL.revokeObjectURL(object), {once: true});
         image.src = object;
         detail.replaceChildren(panel(asset.name, image));
+      }));
+    }
+    if (settings.allow_original_delete && /^(ptp-|usb-)/.test(asset.source)) {
+      buttons.push(action("Original en dispositivo", async () => {
+        const response = await data("assets/" + asset.sha256 + "/originals");
+        const originals = entries(response.originals, item => entry(item.path,
+          item.kind === "camera" ? "Cámara" : "Almacenamiento USB", [action("Verificar y eliminar", async () => {
+            if (!confirm("¿Eliminar este original del dispositivo? MediaRelay volverá a verificar las copias y conservará el archivo en la Pi.")) return;
+            feedback.textContent = "Comprobando las copias antes de eliminar el original.";
+            await data("assets/" + asset.sha256 + "/originals/remove", "POST", {path: item.path, confirmed: true});
+            detail.replaceChildren();
+            feedback.textContent = "Original eliminado del dispositivo. La copia sigue en la Pi.";
+          })]), response.reason || "No hay un original asociado disponible.");
+        detail.replaceChildren(panel(asset.name, originals));
+        detail.scrollIntoView({block: "nearest"});
       }));
     }
     const description = [asset.source, asset.metadata.camera_model,
@@ -286,11 +321,21 @@ function pairingMessage(status) {
 
 async function edgeView() {
   if (active === "Resumen") {
-    const status = await data("status");
-    view.replaceChildren(edgeHardware(status), metrics([
+    const [status, settings, network] = await Promise.all([
+      data("status"), data("settings"), data("network").catch(() => null)
+    ]);
+    const hasDestination = settings.destinations.length > 0;
+    const next = !network?.internet ? ["Configurar Wi-Fi", "Red"] :
+      hasDestination ? ["Ver transferencias", "Transferencias"] : ["Añadir un destino", "Destinos y reglas"];
+    const summary = panel(connectionLabel(network), node("p", hasDestination ?
+      "Tus destinos están configurados. Las fotos en espera se enviarán al tener conexión." :
+      "Conecta tu servicio de subida para enviar las fotos que importes.", "secondary"),
+      toolbar(action(next[0], () => navigate(next[1]), true)));
+    summary.classList.add("hero");
+    view.replaceChildren(summary, metrics([
       ["Cámaras", status.cameras], ["Espacio disponible", formatBytes(status.storage_free)],
       ["Completadas", status.queue.COMPLETED || 0], ["En cola", status.queue.QUEUED || 0]
-    ]), panel("Importación", node("p", status.import_error || status.sources.join(", ")),
+    ]), edgeHardware(status), panel("Importar fotos", node("p", status.import_error ? "La Pi encontró un problema al leer una fuente." : "Conecta una cámara o un lector USB para importar.", "secondary"),
       action("Buscar archivos", async () => {
         await data("import", "POST", {});
         feedback.textContent = "Importación programada.";
@@ -298,112 +343,16 @@ async function edgeView() {
   } else if (active === "Galería") {
     await gallery();
   } else if (active === "Transferencias") {
-    const jobs = await data("jobs");
-    view.replaceChildren(panel("Cola de transferencias", entries(jobs, job => {
-      const choices = {QUEUED: ["pause", "cancel"], RETRY_SCHEDULED: ["pause", "cancel"], PAUSED: ["resume", "cancel"], FAILED: ["resume", "cancel"], UPLOADING: job.multipart_active ? ["pause", "cancel"] : []};
-      const labels = {pause: "Pausar", resume: "Reintentar", cancel: "Cancelar"};
-      const actions = (choices[job.status] || []).map(command => action(labels[command], async () => {
-        await data("jobs/" + job.id, "POST", {action: command});
-        await render();
-      }));
-      return entry(job.destination + " · " + job.status, job.error || "Intentos " + job.attempts, actions);
-    }, "Todavía no hay transferencias.")));
+    view.replaceChildren(transferSettings(ui, data, await data("jobs"), showSaved));
   } else if (active === "Destinos y reglas") {
-    const settings = await data("settings");
-    const typeLabel = node("label", "Tipo");
-    const type = node("select");
-    type.name = "kind";
-    for (const [value, name] of [["opencloud", "OpenCloud"], ["immich", "Immich"], ["webdav", "WebDAV"], ["s3", "S3"]]) {
-      const option = node("option", name);
-      option.value = value;
-      type.append(option);
-    }
-    typeLabel.append(type);
-    const list = entries(settings.destinations, dest => entry(dest.id, dest.url), "Sin destinos configurados.");
-    const add = form([
-      typeLabel, field("id", "Identificador", "text"), field("url", "URL del destino", "url"),
-      field("username", "Usuario o ID de clave S3", "text"), field("secret", "Token o clave secreta S3", "password"),
-      field("bucket", "Bucket S3, si corresponde", "text")
-    ], "Añadir destino", async values => {
-      settings.destinations.push({...values, mode: "PUSH_WITH_VERIFICATION"});
-      settings.rules.push({destination: values.id});
-      await data("settings?apply_existing=false", "PUT", settings);
-      await render();
-      feedback.textContent = "Destino añadido para futuras importaciones.";
-    });
-    const configField = field("config", "Política, destinos y reglas", "textarea", JSON.stringify(settings, null, 2));
-    const applyLabel = node("label", "Evaluar también los archivos importados");
-    const applyExisting = node("input");
-    applyExisting.type = "checkbox";
-    applyLabel.prepend(applyExisting);
-    const preview = node("div");
-    const sample = node("select");
-    const example = node("option", "JPEG de ejemplo");
-    example.value = "";
-    sample.append(example);
-    for (const asset of await data("assets?limit=24")) {
-      const option = node("option", asset.name);
-      option.value = asset.sha256;
-      sample.append(option);
-    }
-    sample.setAttribute("aria-label", "Archivo para simular reglas");
-    view.replaceChildren(panel("Destinos", list), panel("Conectar un destino", add),
-      panel("Configuración avanzada", form(
-        [configField, applyLabel],
-        "Guardar", async values => {
-          await data("settings?apply_existing=" + applyExisting.checked, "PUT", JSON.parse(values.config));
-          await render();
-          feedback.textContent = "Configuración guardada.";
-        }
-      ), sample, action("Simular reglas", async () => {
-        const config = JSON.parse(configField.querySelector("textarea").value);
-        const simulation = await data("rules/preview", "POST", {rules: config.rules, asset: sample.value || null});
-        preview.replaceChildren(entries(simulation.decisions, item => entry(
-          item.destination, [item.action, item.target ? decodeURIComponent(item.target) : item.error].filter(Boolean).join(" · ")
-        ), "Las reglas no seleccionan ningún destino para el ejemplo."));
-      }), preview));
+    view.replaceChildren(destinationSettings(ui, data, await data("settings"), showSaved));
   } else if (active === "Almacenamiento") {
     const [storage, settings] = await Promise.all([data("storage"), data("settings")]);
-    view.replaceChildren(metrics([
-      ["Archivos", storage.assets], ["Ocupado por el catálogo", formatBytes(storage.used_bytes)],
-      ["Espacio libre", formatBytes(storage.free_bytes)]
-    ]), panel("Límites de importación", form([
-      field("quota", "Cuota del catálogo en MiB (0 = sin cuota)", "number", storage.quota_mib),
-      field("reserve", "Reserva de espacio libre en MiB", "number", storage.reserve_mib)
-    ], "Guardar límites", async values => {
-      settings.storage_quota_mib = Number(values.quota);
-      settings.policy.min_free_mib = Number(values.reserve);
-      await data("settings?apply_existing=false", "PUT", settings);
-      await render();
-      feedback.textContent = "Límites guardados.";
-    })));
+    view.replaceChildren(deviceSettings(ui, data, settings, storage, showSaved));
   } else if (active === "Red") {
-    const network = await data("network");
-    const known = await data("network/known").catch(() => ({networks: []}));
-    const policy = network.desired_hotspot_mode || network.hotspot_mode || "no_internet";
-    const state = network.hotspot_active ? "Punto de acceso activo" : "Punto de acceso apagado";
-    const internet = network.internet === true ? "Internet disponible" : network.internet === false ? "Sin acceso a Internet" : "Conectividad en comprobación";
-    const control = panel("Punto de acceso", node("p", state + " · " + internet), form([
-      selectField("mode", "Cuándo activar el hotspot", hotspotOptions, policy),
-      node("p", "El modo permanente dedica esta radio al hotspot. Usa Ethernet u otra interfaz para tener Internet a la vez.")
-    ], "Guardar modo", async values => {
-      await data("network/policy", "POST", values);
-      feedback.textContent = "Modo guardado. La Pi está aplicando el cambio.";
-    }));
-    view.replaceChildren(control, panel("Redes guardadas", entries(known.networks, item => entry(
-      item.ssid, "Prioridad " + item.priority
-    ), "Todavía no hay redes añadidas en Edge.")), panel("Conectividad local", node("p", network.state), action("Buscar redes", async () => {
-      const networks = await data("network/scan");
-      feedback.textContent = networks.ssids.join(", ") || "No se detectaron redes.";
-    })), panel("Añadir Wi-Fi", node("p", "Al aplicar el cambio puede interrumpirse el punto de acceso."),
-      form([field("ssid", "Nombre de la red", "text"), field("password", "Contraseña", "password"),
-        field("priority", "Prioridad (0 a 100)", "number", 10),
-        checkField("save_only", "Guardar para más tarde", false)], "Guardar red",
-        async values => {
-          await data("network", "POST", {...values, priority: Number(values.priority), save_only: values.save_only === "1"});
-          feedback.textContent = values.save_only ? "Red guardada para el próximo intento de conexión." : "Conexión programada.";
-        })
-    ));
+    const network = await networkPanel(ui, data);
+    view.replaceChildren(network.root);
+    networkTimer = setInterval(() => network.refresh().catch(() => {}), 4000);
   } else {
     const status = await data("status");
     const link = status.pairing;
@@ -430,24 +379,56 @@ async function edgeView() {
     })));
   }
 }
+async function showSaved(message) {
+  await render();
+  feedback.textContent = message;
+}
+
+async function navigate(tab) {
+  active = tab;
+  if (settingsTabs.includes(tab)) settingsTab = tab;
+  await render();
+}
+
 async function render() {
   clearInterval(hardwareTimer);
+  clearInterval(networkTimer);
   feedback.textContent = "";
   nav.replaceChildren();
-  const tabs = ["Resumen", "Galería", "Transferencias", "Destinos y reglas", "Almacenamiento", "Red", "Vinculación"];
+  const inSettings = settingsTabs.includes(active);
+  const tabs = ["Resumen", "Galería", "Transferencias", "Configuración"];
+  const description = {
+    Resumen: "Importación, conectividad y estado de tus fotos.",
+    Red: "Conecta la Pi a Internet y prepara las redes que usarás.",
+    Galería: "Revisa las fotos guardadas en la Pi.",
+    Transferencias: "Sigue los envíos a tus servicios de subida."
+  };
+  document.querySelector("#page-title").textContent = active === "Resumen" ? "Tu Raspberry Pi" : active;
+  document.querySelector("#page-description").textContent = description[active] || "";
   for (const tab of tabs) {
-    const control = action(tab, async () => { active = tab; await render(); });
-    if (tab === active) control.setAttribute("aria-current", "page");
+    const control = action(tab, () => navigate(tab === "Configuración" ? settingsTab : tab));
+    if (tab === active || (tab === "Configuración" && inSettings)) control.setAttribute("aria-current", "page");
     nav.append(control);
+  }
+  const sectionNav = document.querySelector("#settings-nav");
+  sectionNav.hidden = !inSettings;
+  sectionNav.replaceChildren();
+  if (inSettings) {
+    for (const tab of settingsTabs) {
+      const control = action(tab, () => navigate(tab));
+      if (tab === active) control.setAttribute("aria-current", "page");
+      sectionNav.append(control);
+    }
   }
   try {
     await edgeView();
   } catch (error) {
-    view.replaceChildren(node("p", error.message));
+    view.replaceChildren(node("p", error.message, "note attention"));
   }
 }
 logout.addEventListener("click", () => {
   clearInterval(hardwareTimer);
+  clearInterval(networkTimer);
   showSession("");
   loginView();
 });

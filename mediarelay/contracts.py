@@ -125,6 +125,7 @@ class EdgeConfig(Contract):
     enable_ptp: bool = False
     storage_quota_mib: int = Field(default=0, ge=0, le=1_000_000)
     hotspot_mode: HotspotMode | None = None
+    allow_original_delete: bool = False
 
 
 class DeviceSettings(Contract):

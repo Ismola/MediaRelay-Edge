@@ -58,7 +58,8 @@ class MultipartStopped(Exception):
     pass
 
 
-def open_source(folder, parts):
+@contextmanager
+def source_parent(folder, parts):
     """Traverse beneath the trusted mount without following filesystem links."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     descriptor = os.open(folder, flags)
@@ -67,11 +68,16 @@ def open_source(folder, parts):
             child = os.open(part, flags, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def open_source(folder, parts):
+    with source_parent(folder, parts) as descriptor:
         return os.open(
             parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor
         )
-    finally:
-        os.close(descriptor)
 
 
 class Catalog:

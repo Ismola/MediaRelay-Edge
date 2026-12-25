@@ -22,6 +22,8 @@ LOG = logging.getLogger(__name__)
 PROFILE_ROOT = Path("/etc/NetworkManager/system-connections")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
 HOTSPOT_MODES = {"no_internet", "always"}
+WIFI_SECURITY = {"personal", "sae", "open"}
+HOTSPOT_SECURITY = {"personal", "open"}
 
 
 def nm(*args, timeout=16):
@@ -35,23 +37,53 @@ def nm(*args, timeout=16):
     ).stdout.strip()
 
 
-def validate_wifi(ssid, password, priority):
+def validate_wifi(ssid, password, priority, security="personal", hidden=False):
     if (
         not isinstance(ssid, str)
         or not ssid
         or ssid != ssid.strip()
         or len(ssid.encode()) > 32
         or any(ord(char) < 32 or ord(char) == 127 for char in ssid)
+        or security not in WIFI_SECURITY
         or not isinstance(password, str)
-        or not re.fullmatch(r"[ -~]{8,63}", password)
-        or not isinstance(priority, int)
+        or (security == "open" and password != "")
+        or (security != "open" and not re.fullmatch(r"[ -~]{8,63}", password))
+        or type(priority) is not int
         or not 0 <= priority <= 100
+        or not isinstance(hidden, bool)
     ):
         raise ValueError("invalid Wi-Fi configuration")
 
 
 def escape(value):
     return value.replace("\\", "\\\\").replace(" ", "\\s")
+
+
+def scan_networks(output):
+    networks = {}
+    for line in output.splitlines():
+        parts = line.rsplit(":", 2)
+        if len(parts) != 3:
+            continue
+        escaped_ssid, strength, flags = parts
+        ssid = re.sub(r"\\([:\\])", r"\1", escaped_ssid)
+        if not ssid or not strength.isdecimal():
+            continue
+        if flags in {"", "--"}:
+            security = "open"
+        elif any(flag in flags for flag in ("802.1X", "WEP", "OWE")):
+            security = "unsupported"
+        elif flags == "WPA3":
+            security = "sae"
+        elif "WPA2" in flags or "WPA3" in flags:
+            security = "personal"
+        else:
+            security = "unsupported"
+        signal = min(100, int(strength))
+        key = (ssid, security)
+        if key not in networks or signal > networks[key]["signal"]:
+            networks[key] = {"ssid": ssid, "security": security, "signal": signal}
+    return sorted(networks.values(), key=lambda item: (-item["signal"], item["ssid"]))
 
 
 class Manager:
@@ -63,12 +95,13 @@ class Manager:
             os.environ.get("MEDIARELAY_NETWORK_STATE", "/var/lib/mediarelay-network")
         )
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        password_file = root / "hotspot-password"
-        if not password_file.exists():
-            private_write(password_file, secrets.token_urlsafe(15) + "\n")
+        self.password_file = root / "hotspot-password"
+        self.security_file = root / "hotspot-security"
+        if not self.password_file.exists():
+            private_write(self.password_file, secrets.token_urlsafe(15) + "\n")
         machine = Path("/etc/machine-id").read_text().strip()[-6:]
         ssid = os.environ.get("MEDIARELAY_HOTSPOT_SSID", "MediaRelay-" + machine)
-        password = password_file.read_text().strip()
+        password = self.password_file.read_text().rstrip("\n")
         validate_wifi(ssid, password, 0)
         self.wifi_ssid = ssid
         self.hotspot_password = password
@@ -81,7 +114,14 @@ class Manager:
             and shutil.which("dnsmasq")
             else None
         )
-        self.hotspot = self.profile(ssid, password, ap=True)
+        self.hotspot_security = (
+            self.security_file.read_text().strip()
+            if self.security_file.exists() and self.portal
+            else "personal"
+        )
+        if self.hotspot_security not in HOTSPOT_SECURITY:
+            raise ValueError("Invalid hotspot security")
+        self.hotspot = self.hotspot_profile()
         self.preferred = root / "known"
         self.mode_file = root / "hotspot-mode"
         self.hotspot_mode = (
@@ -94,6 +134,9 @@ class Manager:
         self.hotspot_active = False
         self.internet_available = None
         self.state = "checking"
+        self.active_ssid = None
+        self.join_issue = None
+        self.hotspot_issue = None
         self.online_checks = 0
         self.offline_checks = 0
         self.last_retry = time.monotonic()
@@ -109,7 +152,16 @@ class Manager:
             raise ValueError("connectivity probes must use HTTPS")
         self.tasks = queue.Queue(maxsize=1)
 
-    def profile(self, ssid, password, priority=10, *, ap=False):
+    def profile(
+        self,
+        ssid,
+        password,
+        priority=10,
+        *,
+        ap=False,
+        security="personal",
+        hidden=False,
+    ):
         suffix = "hotspot" if ap else "wifi:" + ssid
         identifier = str(
             uuid5(NAMESPACE_URL, "mediarelay:" + self.interface + ":" + suffix)
@@ -120,6 +172,15 @@ class Manager:
             ipv4 = f"method={method}\naddress1={ADDRESS}/24\nnever-default=true"
         else:
             ipv4 = "method=auto"
+        security_fields = (
+            [
+                "[wifi-security]",
+                f"key-mgmt={'sae' if security == 'sae' else 'wpa-psk'}",
+                f"psk={escape(password)}",
+            ]
+            if security != "open"
+            else []
+        )
         profile = "\n".join(
             [
                 "[connection]",
@@ -132,9 +193,8 @@ class Manager:
                 "[wifi]",
                 f"ssid={escape(ssid)}",
                 f"mode={'ap' if ap else 'infrastructure'}",
-                "[wifi-security]",
-                "key-mgmt=wpa-psk",
-                f"psk={escape(password)}",
+                f"hidden={'true' if hidden else 'false'}",
+                *security_fields,
                 "[ipv4]",
                 ipv4,
                 "[ipv6]",
@@ -144,8 +204,43 @@ class Manager:
         )
         previous = keyfile.read_text() if keyfile.exists() else None
         private_write(keyfile, profile)
-        nm("connection", "load", str(keyfile))
+        try:
+            nm("connection", "load", str(keyfile))
+        except subprocess.SubprocessError:
+            if previous is None:
+                keyfile.unlink(missing_ok=True)
+            else:
+                private_write(keyfile, previous)
+            raise
         return identifier, keyfile, previous
+
+    def hotspot_profile(self):
+        return self.profile(
+            self.wifi_ssid,
+            self.hotspot_password if self.hotspot_security == "personal" else "",
+            ap=True,
+            security=self.hotspot_security,
+        )
+
+    def wifi_name(self, identifier):
+        try:
+            return (
+                nm(
+                    "-t",
+                    "-e",
+                    "no",
+                    "-g",
+                    "802-11-wireless.ssid",
+                    "connection",
+                    "show",
+                    "uuid",
+                    identifier,
+                    timeout=4,
+                )
+                or None
+            )
+        except subprocess.SubprocessError:
+            return None
 
     def active(self):
         for line in nm(
@@ -156,7 +251,41 @@ class Manager:
                 return identifier
         return None
 
-    def internet(self):
+    def internet(self, interface=None):
+        if interface and shutil.which("curl"):
+            for url in self.probes:
+                try:
+                    response = subprocess.run(
+                        [
+                            "curl",
+                            "--silent",
+                            "--fail",
+                            "--noproxy",
+                            "*",
+                            "--interface",
+                            interface,
+                            "--max-time",
+                            "4",
+                            "--max-filesize",
+                            "16384",
+                            "--write-out",
+                            "\n%{http_code}",
+                            url,
+                        ],
+                        capture_output=True,
+                        timeout=5,
+                        check=True,
+                    ).stdout
+                except subprocess.SubprocessError:
+                    continue
+                body, _, code = response.rpartition(b"\n")
+                if code == b"204" or (
+                    code == b"200"
+                    and url.endswith("/cdn-cgi/trace")
+                    and body.startswith(b"fl=")
+                ):
+                    return True
+            return False
         with httpx.Client(timeout=4, trust_env=False) as client:
             for url in self.probes:
                 try:
@@ -192,9 +321,9 @@ class Manager:
                 LOG.warning("hotspot_portal_unavailable")
                 self.portal.stop()
                 self.portal = None
-                self.hotspot = self.profile(
-                    self.wifi_ssid, self.hotspot_password, ap=True
-                )
+                self.hotspot_security = "personal"
+                self.hotspot = self.hotspot_profile()
+                nm("connection", "down", "uuid", identifier)
                 nm(
                     "connection",
                     "up",
@@ -206,11 +335,60 @@ class Manager:
                 )
         self.hotspot_active = True
         self.state = "hotspot"
+        self.active_ssid = None
 
-    def join(self, ssid, password, priority):
+    def configure_hotspot(self, security, password):
+        settings = (self.hotspot_security, self.hotspot_password)
+        if security == "open" and not self.portal:
+            self.hotspot_issue = "portal_unavailable"
+            return
+        replacement = password or self.hotspot_password
+        if (security, replacement) == settings:
+            self.hotspot_issue = None
+            return
+        active = self.active() == self.hotspot[0]
+        self.hotspot_security, self.hotspot_password = security, replacement
+        try:
+            self.hotspot = self.hotspot_profile()
+            if active:
+                if self.portal:
+                    self.portal.stop()
+                nm("connection", "down", "uuid", self.hotspot[0])
+                self.activate_hotspot()
+            if self.hotspot_security != security:
+                raise OSError("Requested hotspot mode unavailable")
+        except (OSError, subprocess.SubprocessError):
+            self.hotspot_security, self.hotspot_password = settings
+            if self.hotspot_security == "open" and not self.portal:
+                self.hotspot_security = "personal"
+            self.hotspot = self.hotspot_profile()
+            if active:
+                self.activate_hotspot()
+            self.hotspot_issue = "hotspot_change_failed"
+            return
+        private_write(self.password_file, replacement + "\n")
+        private_write(self.security_file, security + "\n")
+        self.hotspot_issue = None
+
+    def join(self, ssid, password, priority, security="personal", hidden=False):
+        identifier, keyfile, previous = self.profile(
+            ssid, password, priority, security=security, hidden=hidden
+        )
+
+        def restore():
+            if previous is None:
+                nm("connection", "delete", "uuid", identifier)
+            else:
+                private_write(keyfile, previous)
+                nm("connection", "load", str(keyfile))
+
+        if self.connect_wifi(identifier, ssid, restore):
+            self.remember(identifier, priority)
+
+    def connect_wifi(self, identifier, ssid, restore=None):
         active = self.active()
         self.state = "connecting"
-        identifier, keyfile, previous = self.profile(ssid, password, priority)
+        self.join_issue = None
         if self.portal:
             self.portal.stop()
         try:
@@ -223,18 +401,18 @@ class Manager:
                 self.interface,
                 timeout=35,
             )
-            if not self.internet():
-                raise RuntimeError("no_internet")
-        except (RuntimeError, subprocess.SubprocessError):
-            if previous is None:
-                nm("connection", "delete", "uuid", identifier)
-            else:
-                private_write(keyfile, previous)
-                nm("connection", "load", str(keyfile))
+        except subprocess.SubprocessError:
+            self.join_issue = "cannot_connect"
+        else:
+            if not self.internet(self.interface):
+                self.join_issue = "no_internet"
+        if self.join_issue:
+            if restore:
+                restore()
             if active == self.hotspot[0]:
                 self.activate_hotspot()
-                return
-            if active:
+                return False
+            if active and (active != identifier or restore):
                 nm(
                     "connection",
                     "up",
@@ -244,17 +422,19 @@ class Manager:
                     self.interface,
                     timeout=35,
                 )
-            self.state = (
-                "hotspot" if self.active() == self.hotspot[0] else "join_failed"
-            )
-            self.hotspot_active = self.state == "hotspot"
-            return
-        self.remember(identifier, priority)
+            elif active != identifier:
+                self.activate_hotspot()
+                return False
+            self.state = "join_failed"
+            self.hotspot_active = False
+            return False
         self.online_checks = 1
         self.offline_checks = 0
         self.hotspot_active = False
         self.internet_available = True
         self.state = "online"
+        self.active_ssid = ssid
+        return True
 
     def known(self):
         return json.loads(self.preferred.read_text()) if self.preferred.exists() else []
@@ -276,6 +456,9 @@ class Manager:
     def reconcile(self):
         hotspot = self.hotspot[0]
         active = self.active()
+        self.active_ssid = (
+            self.wifi_name(active) if active and active != hotspot else None
+        )
         if active != hotspot and self.portal:
             self.portal.stop()
         if self.hotspot_mode == "always":
@@ -321,6 +504,8 @@ class Manager:
                         self.hotspot_active = False
                         self.internet_available = True
                         self.state = "online"
+                        self.active_ssid = self.wifi_name(identifier)
+                        self.join_issue = None
                         return
                 except subprocess.SubprocessError:
                     continue
@@ -341,11 +526,17 @@ class Manager:
                     elif operation == "remember":
                         identifier, _, _ = self.profile(**request)
                         self.remember(identifier, request["priority"])
+                        self.join_issue = None
+                    elif operation == "hotspot":
+                        self.configure_hotspot(**request)
+                    elif operation == "select":
+                        identifier = request["identifier"]
+                        self.connect_wifi(identifier, self.wifi_name(identifier))
                     elif self.hotspot_mode == "no_internet":
                         self.join(**request)
-            except (OSError, ValueError, subprocess.SubprocessError):
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
                 self.state = "error"
-                LOG.warning("network_operation_failed")
+                LOG.warning("network_operation_failed %s", type(error).__name__)
             interval = self.interval
 
 
@@ -371,6 +562,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "hotspot_ssid": manager.wifi_ssid,
                     "hotspot_mode": manager.hotspot_mode,
                     "hotspot_active": manager.hotspot_active,
+                    "hotspot_security": manager.hotspot_security,
+                    "hotspot_issue": manager.hotspot_issue,
+                    "open_hotspot_available": bool(manager.portal),
+                    "active_ssid": manager.active_ssid,
+                    "join_issue": manager.join_issue,
                     "internet": manager.internet_available,
                     "portal_active": bool(manager.portal and manager.portal.active),
                 }
@@ -378,46 +574,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/known":
             networks = []
             for priority, identifier in manager.known():
-                try:
-                    ssid = nm(
-                        "-g",
-                        "802-11-wireless.ssid",
-                        "connection",
-                        "show",
-                        "uuid",
-                        identifier,
-                        timeout=4,
-                    )
-                except subprocess.SubprocessError:
-                    continue
+                ssid = manager.wifi_name(identifier)
                 if ssid:
-                    networks.append({"ssid": ssid, "priority": priority})
+                    networks.append(
+                        {
+                            "id": identifier,
+                            "ssid": ssid,
+                            "priority": priority,
+                            "active": ssid == manager.active_ssid,
+                        }
+                    )
             self.reply({"networks": networks})
         elif self.path == "/scan":
             try:
                 output = nm(
                     "-t",
                     "-e",
-                    "no",
+                    "yes",
                     "-f",
-                    "SSID",
+                    "SSID,SIGNAL,SECURITY",
                     "device",
                     "wifi",
                     "list",
                     "ifname",
                     manager.interface,
                     "--rescan",
-                    "no",
+                    "no" if manager.hotspot_active else "auto",
                     timeout=4,
                 )
-                self.reply({"ssids": sorted(set(filter(None, output.splitlines())))})
+                networks = scan_networks(output)
+                self.reply(
+                    {
+                        "networks": networks,
+                        "ssids": sorted({row["ssid"] for row in networks}),
+                    }
+                )
             except subprocess.SubprocessError:
                 self.reply({"error": "scan_unavailable"}, 503)
         else:
             self.reply({}, 404)
 
     def do_POST(self):
-        if self.path not in {"/join", "/policy"}:
+        if self.path not in {"/join", "/policy", "/hotspot", "/select"}:
             self.reply({}, 404)
             return
         manager = self.server.manager
@@ -436,6 +634,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ):
                     raise ValueError
                 manager.tasks.put_nowait(("policy", body))
+            elif self.path == "/hotspot":
+                security, password = body.get("security"), body.get("password", "")
+                if security not in HOTSPOT_SECURITY or set(body) - {
+                    "security",
+                    "password",
+                }:
+                    raise ValueError
+                if not isinstance(password, str) or (
+                    password
+                    and (
+                        security != "personal"
+                        or not re.fullmatch(r"[ -~]{8,63}", password)
+                    )
+                ):
+                    raise ValueError
+                if security == "open" and not manager.portal:
+                    self.reply({"error": "portal_unavailable"}, 409)
+                    return
+                manager.tasks.put_nowait(
+                    ("hotspot", {"security": security, "password": password})
+                )
+            elif self.path == "/select":
+                identifier = body.get("identifier")
+                if set(body) != {"identifier"} or not any(
+                    row[1] == identifier for row in manager.known()
+                ):
+                    raise ValueError
+                if manager.hotspot_mode == "always":
+                    self.reply({"error": "hotspot_radio_reserved"}, 409)
+                    return
+                manager.tasks.put_nowait(("select", body))
             else:
                 save_only = body.pop("save_only", False)
                 if not isinstance(save_only, bool):

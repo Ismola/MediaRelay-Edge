@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Acceso, navegación y ajustes renovados para móvil y escritorio.
+- Redes WPA2/WPA3, WPA3, abiertas y ocultas. Escaneo y conexión a redes guardadas.
+- Hotspot privado con contraseña editable y modo abierto opcional.
+- Ajustes y transferencias gestionables desde Server, con cambios pendientes durante las desconexiones.
+- Eliminación manual opcional tras verificar el original y las copias con SHA-256.
+
 ## 0.2.5
 
 - El agente detiene DHCP y DNS del portal al recuperar Internet, antes de apagar el hotspot.

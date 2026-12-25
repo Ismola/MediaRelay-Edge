@@ -7,17 +7,20 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
+from uuid import UUID
 
 import httpx
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from prometheus_client import Counter
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, ValidationError
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
@@ -39,6 +42,7 @@ from .contracts import (
 )
 from .hardware import inventory
 from .media import IMAGE_EXTENSIONS, PREVIEW_LOCK, thumbnail
+from .originals import OriginalError, list_originals, remove_original
 from .rules import Decision, decisions
 from .sources import discover_ptp, mounted_usb, scan_camera, scan_folders
 from .web import application, bearer, private_write, token
@@ -84,6 +88,7 @@ class Relay:
         self.stop = threading.Event()
         self.scan = threading.Event()
         self.lock = threading.RLock()
+        self.source_lock = threading.Lock()
         self.catalog = Catalog(path)
         key_path = path / "access-token"
         if not key_path.exists():
@@ -121,6 +126,9 @@ class Relay:
         self.scan_error = None
         self.server_connected = False
         self.observed_network = {}
+        self.management_scan = None
+        if self.catalog.get("management_revision") is None:
+            self.catalog.set("management_revision", token())
         with self.catalog.connect() as db:
             db.executemany(
                 "INSERT OR IGNORE INTO destination_identity VALUES (?,?)",
@@ -162,6 +170,10 @@ class Relay:
                 "INSERT OR REPLACE INTO settings VALUES ('config',?)",
                 (json.dumps(serialized(config, secrets=True)),),
             )
+            db.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('management_revision',?)",
+                (token(),),
+            )
             if local:
                 db.execute(
                     "INSERT OR REPLACE INTO settings VALUES ('local_changes','1')"
@@ -196,13 +208,14 @@ class Relay:
             if not force and not config.policy.automatic_import:
                 continue
             try:
-                scan_folders(self, config)
-                camera_failed = False
-                for port in ports:
-                    if not self.stop.is_set() and not scan_camera(
-                        port, self, config, force
-                    ):
-                        camera_failed = True
+                with self.source_lock:
+                    scan_folders(self, config)
+                    camera_failed = False
+                    for port in ports:
+                        if not self.stop.is_set() and not scan_camera(
+                            port, self, config, force
+                        ):
+                            camera_failed = True
                 self.scan_error = "camera_unavailable" if camera_failed else None
             except StorageFull as exc:
                 self.scan_error = exc.code
@@ -371,6 +384,10 @@ class Relay:
                             "INSERT OR REPLACE INTO settings VALUES ('config',?)",
                             (json.dumps(serialized(updated, secrets=True)),),
                         )
+                        db.execute(
+                            "INSERT OR REPLACE INTO settings VALUES ('management_revision',?)",
+                            (token(),),
+                        )
                     db.executemany(
                         "INSERT OR REPLACE INTO settings VALUES (?,?)",
                         [
@@ -470,6 +487,10 @@ class Relay:
                                     )
                                     self.server_connected = True
                                     self.apply_report(state, report, connection)
+                                    if capabilities.get("remote_management") == 1:
+                                        await self.sync_management(
+                                            client, url, proof, connection
+                                        )
                                     for command in state.get("commands", []):
                                         if datetime.fromisoformat(
                                             command["expires_at"]
@@ -501,6 +522,22 @@ class Relay:
                 else:
                     self.server_connected = False
                 await asyncio.sleep(delay)
+
+    async def sync_management(self, client, url, proof, connection):
+        try:
+            snapshot = await asyncio.to_thread(management_snapshot, self)
+            receipt = json.loads(self.catalog.get("management_receipt", "null"))
+            response = await client.post(
+                url + "/api/v1/device/management",
+                headers={"Authorization": "Bearer " + proof},
+                json={"snapshot": snapshot, "receipt": receipt},
+            )
+            response.raise_for_status()
+            change = response.json().get("change")
+            if change and (not receipt or change.get("id") != receipt["id"]):
+                await asyncio.to_thread(apply_management, self, connection, change)
+        except (httpx.HTTPError, ValueError, OSError):
+            LOG.debug("remote_management_unavailable")
 
 
 @asynccontextmanager
@@ -684,6 +721,44 @@ def jobs(
                 (*parameters, offset),
             )
         ]
+
+
+@app.get("/api/v1/assets/{checksum}/originals")
+def originals(checksum: Checksum, relay=Depends(authenticated)):
+    try:
+        return {"originals": list_originals(relay, checksum)}
+    except OriginalError as error:
+        return {"originals": [], "reason": str(error)}
+    except (OSError, TransferError):
+        return {
+            "originals": [],
+            "reason": "La Pi no pudo comprobar el origen o los destinos.",
+        }
+
+
+class RemoveOriginal(Contract):
+    path: str = Field(min_length=1, max_length=2048)
+    confirmed: Literal[True]
+
+
+@app.post("/api/v1/assets/{checksum}/originals/remove")
+def delete_original(
+    checksum: Checksum, body: RemoveOriginal, relay=Depends(authenticated)
+):
+    try:
+        remove_original(relay, checksum, body.path)
+    except OriginalError as error:
+        raise HTTPException(409, str(error)) from error
+    except TransferError as error:
+        raise HTTPException(
+            409, "La Pi no pudo verificar la copia remota. Conserva el original."
+        ) from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise HTTPException(
+            409,
+            "Comprueba el estado del dispositivo externo antes de volver a intentarlo.",
+        ) from error
+    return {"status": "removed"}
 
 
 class JobAction(Contract):
@@ -882,6 +957,7 @@ def link(body: Link, relay=Depends(authenticated)):
                     ("config_conflict", "0"),
                 ],
             )
+        relay.catalog.set("management_receipt", "null")
         relay.server_connected = False
     return {"status": "starting"}
 
@@ -902,9 +978,11 @@ def accept_remote(relay=Depends(authenticated)):
 
 class WiFi(Contract):
     ssid: str = Field(min_length=1, max_length=32)
-    password: SecretStr
+    password: SecretStr = SecretStr("")
     priority: int = Field(default=10, ge=0, le=100)
     save_only: bool = False
+    security: Literal["personal", "sae", "open"] = "personal"
+    hidden: bool = False
 
 
 @app.get("/api/v1/network")
@@ -919,6 +997,11 @@ class HotspotPolicy(Contract):
     mode: HotspotMode
 
 
+class HotspotAccess(Contract):
+    security: Literal["personal", "open"]
+    password: SecretStr = Field(default=SecretStr(""), max_length=63)
+
+
 @app.post("/api/v1/network/policy", status_code=202)
 def set_hotspot_policy(body: HotspotPolicy, relay=Depends(authenticated)):
     with relay.lock:
@@ -928,6 +1011,15 @@ def set_hotspot_policy(body: HotspotPolicy, relay=Depends(authenticated)):
                 config.model_copy(update={"hotspot_mode": body.mode}), True, False
             )
     return {"status": "scheduled", "mode": body.mode}
+
+
+@app.post("/api/v1/network/hotspot", status_code=202)
+def set_hotspot_access(body: HotspotAccess, relay=Depends(authenticated)):
+    return network_request(
+        "POST",
+        "/hotspot",
+        {"security": body.security, "password": body.password.get_secret_value()},
+    )
 
 
 @app.get("/api/v1/network/scan")
@@ -950,8 +1042,19 @@ def network_join(body: WiFi, relay=Depends(authenticated)):
             "password": body.password.get_secret_value(),
             "priority": body.priority,
             **({"save_only": True} if body.save_only else {}),
+            **({"security": body.security} if body.security != "personal" else {}),
+            **({"hidden": True} if body.hidden else {}),
         },
     )
+
+
+class SelectWiFi(Contract):
+    identifier: UUID
+
+
+@app.post("/api/v1/network/select", status_code=202)
+def network_select(body: SelectWiFi, relay=Depends(authenticated)):
+    return network_request("POST", "/select", {"identifier": str(body.identifier)})
 
 
 def network_request(method, path, body=None):
@@ -964,7 +1067,91 @@ def network_request(method, path, body=None):
         ) as client:
             response = client.request(method, "http://localhost" + path, json=body)
     except httpx.RequestError as exc:
-        raise HTTPException(503, "Network agent unavailable") from exc
+        raise HTTPException(503, "La gestión Wi-Fi local no está disponible.") from exc
     if response.is_error:
-        raise HTTPException(response.status_code, "Network request rejected")
+        errors = {
+            "hotspot_radio_reserved": "Pon el punto de acceso en modo de recuperación para usar esta radio como cliente.",
+            "network_operation_pending": "Hay un cambio de red en curso. Inténtalo en unos segundos.",
+            "invalid_network_request": "Revisa el nombre de la red y la contraseña.",
+            "portal_unavailable": "El modo abierto necesita el portal local activo.",
+            "scan_unavailable": "La radio no pudo buscar redes. Puedes introducir el nombre a mano.",
+        }
+        try:
+            code = response.json().get("error")
+        except ValueError:
+            code = None
+        raise HTTPException(
+            response.status_code,
+            errors.get(code, "No se pudo aplicar el cambio de red."),
+        )
     return response.json()
+
+
+def management_snapshot(relay):
+    with relay.lock:
+        current = {
+            "configuration": serialized(relay.config()),
+            "revision": relay.catalog.get("management_revision"),
+            "jobs": jobs(offset=0, asset=None, relay=relay)[:32],
+        }
+    try:
+        current["network"] = network(relay)
+        current["known"] = network_known(relay)
+    except HTTPException:
+        pass
+    if relay.management_scan is not None:
+        current["scan"] = relay.management_scan
+    return current
+
+
+def apply_management(relay, connection, change):
+    identifier = str(UUID(change["id"]))
+    operation = change["operation"]
+    values = change["values"]
+    result = "applied"
+    with relay.lock:
+        if relay.catalog.get("connection") != connection:
+            return
+        try:
+            if operation == "config.update":
+                if values.get("revision") != relay.catalog.get("management_revision"):
+                    raise HTTPException(409)
+                update_settings(
+                    EdgeConfig.model_validate(values["configuration"]),
+                    bool(values.get("apply_existing", False)),
+                    relay,
+                )
+            elif operation == "network.join":
+                network_join(WiFi.model_validate(values), relay)
+                result = "sent"
+            elif operation == "network.select":
+                network_select(SelectWiFi.model_validate(values), relay)
+                result = "sent"
+            elif operation == "network.scan":
+                relay.management_scan = network_scan(relay)
+            elif operation == "network.policy":
+                set_hotspot_policy(HotspotPolicy.model_validate(values), relay)
+            elif operation == "hotspot.update":
+                set_hotspot_access(HotspotAccess.model_validate(values), relay)
+                result = "sent"
+            elif operation == "job.action":
+                job_action(
+                    int(values["id"]),
+                    JobAction.model_validate({"action": values["action"]}),
+                    relay,
+                )
+            else:
+                result = "rejected"
+        except HTTPException as error:
+            result = (
+                "conflict"
+                if error.status_code == 409
+                else "unavailable"
+                if error.status_code >= 500
+                else "rejected"
+            )
+        except (ValidationError, TypeError, ValueError, KeyError):
+            result = "rejected"
+        relay.catalog.set(
+            "management_receipt", json.dumps({"id": identifier, "outcome": result})
+        )

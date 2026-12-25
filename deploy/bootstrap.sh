@@ -21,7 +21,7 @@ if ! command -v apt-get >/dev/null || ! command -v systemctl >/dev/null; then
   exit 1
 fi
 
-version=0.2.5
+version=0.3.0
 workspace=$(mktemp -d)
 trap 'rm -rf "$workspace"' EXIT
 curl -fLsS --retry 2 --connect-timeout 10 "https://github.com/Ismola/MediaRelay-Edge/archive/refs/tags/v$version.tar.gz" -o "$workspace/edge.tar.gz"

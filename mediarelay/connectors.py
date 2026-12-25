@@ -2,10 +2,11 @@ import base64
 import hashlib
 import re
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Protocol
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -89,6 +90,20 @@ def check(response, accepted):
     raise TransferError(f"destination_http_{status}")
 
 
+def verify_download(client, url, asset):
+    with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+        check(response, {200})
+        total = 0
+        checksum = hashlib.sha256()
+        for chunk in response.iter_bytes(CHUNK):
+            total += len(chunk)
+            if total > asset["size"]:
+                raise TransferError("remote_conflict", False)
+            checksum.update(chunk)
+        if total != asset["size"] or checksum.hexdigest() != asset["sha256"]:
+            raise TransferError("remote_conflict", False)
+
+
 class WebDAV:
     def __init__(self, config, client):
         self.client = client
@@ -110,19 +125,7 @@ class WebDAV:
                 interval = min(interval * 2, 4)
 
     def _verify(self, url, asset):
-        with self.client.stream(
-            "GET", url, headers={"Accept-Encoding": "identity"}
-        ) as response:
-            check(response, {200})
-            total = 0
-            checksum = hashlib.sha256()
-            for chunk in response.iter_bytes(CHUNK):
-                total += len(chunk)
-                if total > asset["size"]:
-                    raise TransferError("remote_conflict", False)
-                checksum.update(chunk)
-            if total != asset["size"] or checksum.hexdigest() != asset["sha256"]:
-                raise TransferError("remote_conflict", False)
+        verify_download(self.client, url, asset)
 
     def move(self, staged, final):
         response = self.client.request(
@@ -211,6 +214,12 @@ def upload(config, asset, file, target, *, checkpoint=None):
         from .s3 import upload_s3
 
         return upload_s3(config, asset, file, target, checkpoint=checkpoint)
+    with destination_client(config) as client:
+        return CONNECTORS[config.kind](config, client).upload(asset, file, target)
+
+
+@contextmanager
+def destination_client(config):
     secret = config.secret.get_secret_value()
     headers = {"x-api-key": secret} if config.kind == "immich" else {}
     auth = (
@@ -227,8 +236,37 @@ def upload(config, asset, file, target, *, checkpoint=None):
             auth=auth,
             trust_env=False,
         ) as client:
-            return CONNECTORS[config.kind](config, client).upload(asset, file, target)
+            yield client
     except httpx.RequestError as exc:
         raise TransferError("destination_unavailable") from exc
     except (ValueError, KeyError) as exc:
         raise TransferError("invalid_destination_response") from exc
+
+
+def verify_remote(config, asset, target, reference):
+    if config.kind == "s3":
+        from .s3 import verify_s3
+
+        if reference != unquote(target):
+            raise TransferError("invalid_remote_reference", False)
+        verify_s3(config, asset, reference)
+        return
+    with destination_client(config) as client:
+        if config.kind == "immich":
+            if not re.fullmatch(r"[a-fA-F0-9-]{36}", reference):
+                raise TransferError("invalid_remote_reference", False)
+            url = config.url.rstrip("/") + "/assets/" + reference + "/original"
+            verify_download(client, url, asset)
+        else:
+            if reference != target:
+                raise TransferError("invalid_remote_reference", False)
+            path = reference.split("/")
+            if not all(path) or any(
+                unquote(part) in {".", ".."} or quote(unquote(part), safe="") != part
+                for part in path
+            ):
+                raise TransferError("invalid_remote_reference", False)
+            adapter = WebDAV(config, client)
+            adapter.after_processing(
+                lambda: adapter._verify(adapter.url + "/" + reference, asset)
+            )

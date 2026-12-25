@@ -75,9 +75,13 @@ class S3:
         with closing(result["Body"]) as body:
             if result.get("ContentLength") != asset["size"]:
                 raise TransferError("remote_conflict", False)
+            total = 0
             for data in body.iter_chunks(CHUNK):
+                total += len(data)
+                if total > asset["size"]:
+                    raise TransferError("remote_conflict", False)
                 checksum.update(data)
-        if checksum.hexdigest() != asset["sha256"]:
+        if total != asset["size"] or checksum.hexdigest() != asset["sha256"]:
             raise TransferError("remote_conflict", False)
 
     def put(self, asset, file):
@@ -243,6 +247,16 @@ def upload_s3(config, asset, file, target, *, checkpoint=None):
     except ParamValidationError as error:
         raise TransferError("s3_unsupported_parameters", False) from error
     except BotoCoreError as error:
+        raise TransferError("destination_unavailable") from error
+    finally:
+        client.close()
+
+
+def verify_s3(config, asset, key):
+    client = s3_client(config)
+    try:
+        S3(client, config, key).verify(asset)
+    except (BotoCoreError, ClientError) as error:
         raise TransferError("destination_unavailable") from error
     finally:
         client.close()

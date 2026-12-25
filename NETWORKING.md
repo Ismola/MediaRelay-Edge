@@ -32,3 +32,7 @@ Los intervalos se configuran mediante `MEDIARELAY_PROBE_INTERVAL` y
 El portal usa DHCP y DNS limitados a la interfaz asignada mientras el hotspot
 está activo. Para conservar el DHCP de NetworkManager y usar el acceso web
 manual, configura `MEDIARELAY_CAPTIVE_PORTAL=0` en `/etc/mediarelay/network.env`.
+
+En **Configuración → Red**, la búsqueda lista las redes disponibles. El modo privado del hotspot conserva su contraseña y permite cambiarla. El modo público es opcional, requiere el portal local y permite conectarse al Wi-Fi sin contraseña. La web sigue pidiendo la clave local. Utiliza una red protegida para introducir credenciales si estás en un lugar público, porque el modo abierto y el HTTP local no cifran esa comunicación.
+
+Con una sola radio, la Pi puede salir brevemente del hotspot al probar otra Wi-Fi. Si no obtiene acceso a Internet, vuelve al punto de acceso. Para un hotel que pide iniciar sesión en una página, una alternativa es compartir Internet desde el móvil. Puedes guardar esa red antes del viaje y darle preferencia.

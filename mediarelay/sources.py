@@ -44,14 +44,18 @@ def discover_ptp():
         return []
 
 
+def camera_serial(port):
+    try:
+        summary = gphoto("--port", port, "--summary", timeout=12)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"^Serial Number:\s*(.+)$", summary, re.MULTILINE)
+    return match[1].strip() if match else None
+
+
 def scan_camera(port, relay, config, force=False):
     try:
-        try:
-            summary = gphoto("--port", port, "--summary", timeout=12)
-        except subprocess.SubprocessError:
-            summary = ""
-        serial = re.search(r"^Serial Number:\s*(.+)$", summary, re.MULTILINE)
-        source = "ptp-" + digest(serial[1].strip() if serial else port)[:16]
+        source = "ptp-" + digest(camera_serial(port) or port)[:16]
         listing = gphoto("--port", port, "--list-files")
         folder = None
         for line in listing.splitlines():

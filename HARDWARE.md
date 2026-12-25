@@ -21,3 +21,9 @@ retira su unidad y regla de udev y vuelve a cargar ambos servicios.
 ## Inventario visual
 
 El resumen y la pantalla de vinculación muestran el modelo y los periféricos USB que detecta Linux. El instalador captura el modelo de la placa en Raspberry Pi OS. Para un Compose personalizado, configura `MEDIARELAY_HARDWARE_MODEL` si el árbol de dispositivos no está visible desde el contenedor. El inventario enviado a Server incluye modelos y tipos de periférico. Los números de serie permanecen fuera del inventario.
+
+## Eliminar un original después de enviarlo
+
+Activa esta opción en **Configuración → Almacenamiento → Más opciones del dispositivo**. En **Galería → Original en dispositivo**, elige el archivo y confirma. Antes de borrar, Edge comprueba el SHA-256 y tamaño de la copia local, vuelve a leer cada destino ya enviado y vuelve a leer el original. Si hay envíos pendientes, un destino no permite leer el archivo, la copia cambió o el original no coincide, Edge lo conserva. La copia de la Pi permanece disponible.
+
+La eliminación en cámara requiere un número de serie PTP y que la cámara acepte la operación con un nombre de archivo exacto. Los lectores USB siguen montándose en solo lectura por defecto. Un administrador puede registrar un medio dedicado con `sudo deploy/systemd/register-usb.sh NOMBRE UUID --writable`, permitir escritura al usuario del servicio y añadir su etiqueta exacta `usb-NOMBRE` a `MEDIARELAY_WRITABLE_USB_SOURCES`. En Docker también configura `MEDIARELAY_SOURCE_READ_ONLY=false` para ese directorio de orígenes. Para Linux nativo, configura la lista en `/etc/mediarelay/edge.env`. Ante un reemplazo concurrente del archivo en un USB, Edge conserva los bytes no verificados y puede dejar el archivo en una carpeta oculta `.mediarelay-…` del propio dispositivo.
